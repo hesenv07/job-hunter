@@ -83,6 +83,14 @@ export interface Settings {
   minMonthlyUsd: number;        // default 1500
   /** Skip part-time roles (title/location/tags or an explicit 'this is a part-time position'). */
   excludePartTime: boolean;
+  /** claude -p models per tier. Opus is never used. fast: batch scoring, reply classification, form mapping. smart: letters, emails, CV review. */
+  models: { fast: string; smart: string };
+  /** Hard daily LLM token cap (input + output + cache writes + 10% of cache reads). After it: rules only. */
+  llmDailyTokenBudget: number;
+  /** Max NEW jobs per day that get an LLM score (top N by rule score, batched 10 per call). */
+  llmJobsPerDay: number;
+  /** Full LLM CV review at most every N days (rules run every day; CV/notes change forces a review). */
+  cvReviewEveryDays: number;
   caps: {
     applicationsPerDay: number; // 25
     emailsPerDay: number;       // 12

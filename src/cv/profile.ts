@@ -43,6 +43,7 @@ export async function deriveProfile(llm: LlmClient, cvText: string, context?: st
     prompt: `Extract the profile from this CV.\n\n${untrusted("cv", cvText, 30000)}${notes}`,
     schema: PROFILE_SCHEMA as unknown as Record<string, unknown>,
     tier: "smart",
+    stage: "profile",
   });
   return normalizeProfile({ ...raw, openToRelocation: true, openToRemote: true });
 }

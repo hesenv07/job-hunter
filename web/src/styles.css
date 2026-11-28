@@ -161,3 +161,6 @@ input[readonly] { background: var(--bg); color: var(--muted); }
 @media (prefers-reduced-motion: no-preference) {
   .btn, .bar-fill { transition: border-color .15s, width .3s; }
 }
+.spark { width: 100%; max-width: 420px; height: 64px; display: block; }
+.spark-bar { fill: var(--accent); opacity: .55; }
+.spark-cur { fill: var(--accent); }

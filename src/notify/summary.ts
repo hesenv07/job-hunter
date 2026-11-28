@@ -2,6 +2,8 @@ import type { DB } from "../db/index.js";
 import { audit } from "../core/audit.js";
 import { log } from "../core/log.js";
 import type { CvReport } from "../types.js";
+import { loadSettings } from "../config/settings.js";
+import { usageLineAz } from "../llm/usage.js";
 import { notify } from "./macos.js";
 import { escapeHtml, sendTelegram } from "./telegram.js";
 
@@ -126,6 +128,8 @@ export function buildDailySummary(db: DB, opts: { date?: string; kind: "run" | "
   const rate = contacts ? Math.round(((appReplied + mailReplied) / contacts) * 100) : 0;
   head("Ümumi say");
   add(`Müraciətlər: ${appsAll} • E-poçtlar: ${mailsAll} • Cavab nisbəti: ${rate}% • Müsahibələr: ${interviews}`);
+
+  try { add(usageLineAz(db, loadSettings().llmDailyTokenBudget)); } catch { /* usage table missing: skip */ }
 
   return { html: lines.map((l) => l.html).join("\n").replace(/\n{3,}/g, "\n\n"), text: lines.map((l) => l.text).join("\n").replace(/\n{3,}/g, "\n\n") };
 }

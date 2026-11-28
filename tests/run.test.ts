@@ -35,13 +35,14 @@ function fakeLlm() {
   return {
     name: "fake",
     calls: 0,
-    async json(req: { schema: Record<string, any> }) {
+    async json(req: { schema: Record<string, any>; prompt: string }) {
       this.calls++;
       const p = req.schema.properties ?? {};
       if (p.targetRoles) return example;
       if (p.issues) return { overall: 70, issues: [] };
       if (p.letter) return { letter: "Dear team, ".padEnd(400, "x") + "\nTest Person", injectionSuspected: false };
       if (p.score) return { score: 90, eligible: true, reasons: ["fit"], injectionSuspected: false };
+      if (p.r) return { r: [...req.prompt.matchAll(/^\[(\d+)\] /gm)].map((m) => ({ i: Number(m[1]), s: 90, e: true, why: "fit", inj: false })) };
       throw new Error("unexpected schema");
     },
   };

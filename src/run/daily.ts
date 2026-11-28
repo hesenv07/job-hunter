@@ -16,7 +16,10 @@ import { canApplyMore, companyContactBlocked, isBlacklisted } from "../core/guar
 import { loadCvState, applyOverrides, normalizeProfile, type CvState } from "../cv/profile.js";
 import { analyzeCv } from "../cv/analyze.js";
 import { writeCoverLetter } from "../cv/letter.js";
-import { ruleScore, llmRefine, combine } from "../match/score.js";
+import { ruleScore, llmScoreBatch, combine, type LlmScore } from "../match/score.js";
+import { jobContentHash, profileSummary, sha } from "../match/compact.js";
+import { cacheGet, cachePut, localDay } from "../llm/usage.js";
+import { BudgetExceededError } from "../llm/types.js";
 import { upsertJobs, rowToPosting, type JobRowDb } from "./jobsRepo.js";
 import { fetchAllSources } from "../sources/index.js";
 import { createHttp } from "../sources/http.js";
@@ -45,7 +48,7 @@ export interface RunStats {
   found: number; newJobs: number; scored: number; aboveThreshold: number; applied: number; dryRunApplied: number;
   needsFounder: number; failed: number; emailsSent: number; emailsDry: number; replies: number;
   perSource: Record<string, { count: number; ms: number; error?: string }>;
-  cvScore?: number; topMatches: { id: number; title: string; company: string; score: number; source: string; location: string; url: string }[];
+  cvScore?: number; llmScored?: number; llmCacheHits?: number; topMatches: { id: number; title: string; company: string; score: number; source: string; location: string; url: string }[];
 }
 
 function acquireLock(): boolean {
@@ -139,7 +142,7 @@ export async function runDaily(opts: RunOptions = {}): Promise<{ runId: number |
       // CV report (after scoring so keyword demand uses today's matches)
       if (cv && llm !== undefined) {
         try {
-          const rep = await analyzeCv(db, llm, { cvVersionId: cv.versionId, text: cv.text, pages: cv.pages, ext: cv.cv.ext, profile, runId });
+          const rep = await analyzeCv(db, llm, { cvVersionId: cv.versionId, text: cv.text, pages: cv.pages, ext: cv.cv.ext, profile, runId, reviewEveryDays: settings.cvReviewEveryDays });
           stats.cvScore = rep.score;
         } catch (e) { log.warn(`cv analysis failed: ${(e as Error).message}`); }
       }
@@ -203,7 +206,7 @@ export async function sendRunSummary(db: DB, kind: "run" | "evening"): Promise<{
 async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: ProfileFacts | null, llm: LlmClient | null, runId: number, stats: RunStats) {
   const rows = db.prepare("SELECT * FROM jobs WHERE status = 'new'").all() as JobRowDb[];
   const upd = db.prepare("UPDATE jobs SET score = ?, score_rule = ?, score_llm = ?, score_reasons_json = ?, eligible = ?, status = ? WHERE id = ?");
-  const refine: { row: JobRowDb; job: JobPosting; rule: ReturnType<typeof ruleScore> }[] = [];
+  const refine: { row: JobRowDb; job: JobPosting; rule: ReturnType<typeof ruleScore>; hash: string }[] = [];
   for (const r of rows) {
     const job = rowToPosting(r);
     const bl = isBlacklisted(s, job);
@@ -213,33 +216,59 @@ async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: 
     const status = !rs.eligible ? "ineligible" : rs.score >= s.scoreThreshold ? "scored" : "below_threshold";
     upd.run(rs.score, rs.score, null, JSON.stringify(rs.reasons), rs.eligible ? 1 : 0, status, r.id);
   }
-  // LLM shortlist: today's new jobs plus the unrefined backlog of the last 14 days, best first.
-  const since = new Date(Date.now() - 14 * 86400000).toISOString();
-  const pool = db.prepare(`SELECT * FROM jobs WHERE eligible = 1 AND score_llm IS NULL AND status IN ('scored','below_threshold') AND score >= ? AND first_seen_at >= ? ORDER BY score DESC LIMIT ?`)
-    .all(s.scoreThreshold - 15, since, s.caps.llmScoringPerRun) as JobRowDb[];
+  // LLM shortlist (token budget): jobs that PASSED all rules, first seen in the last 3 days, not yet LLM-scored,
+  // top N by rule score. Identical postings (same content hash, same profile) reuse the cached LLM score.
+  const profileKey = jobContentHashProfile(profile);
+  const since = new Date(Date.now() - 3 * 86400000).toISOString();
+  const pool = db.prepare(`SELECT * FROM jobs WHERE eligible = 1 AND score_llm IS NULL AND status IN ('scored','below_threshold') AND score >= ? AND first_seen_at >= ? ORDER BY score DESC LIMIT 500`)
+    .all(s.scoreThreshold - 15, since) as JobRowDb[];
+  const setHash = db.prepare("UPDATE jobs SET content_hash = ? WHERE id = ?");
+  const applyLlm = (it: { row: JobRowDb; rule: ReturnType<typeof ruleScore> }, l: LlmScore) => {
+    const c = combine(it.rule, l);
+    const status = !c.eligible ? "ineligible" : c.score >= s.scoreThreshold ? "scored" : "below_threshold";
+    upd.run(c.score, it.rule.score, l.score, JSON.stringify(c.reasons), c.eligible ? 1 : 0, status, it.row.id);
+  };
+  const scoredToday = (db.prepare("SELECT COUNT(*) n FROM llm_usage WHERE day = ? AND stage = 'scoring'").get(localDay()) as { n: number }).n * 10;
+  let budgetLeft = Math.max(0, s.llmJobsPerDay - scoredToday);
   for (const r of pool) {
     const job = rowToPosting(r);
-    refine.push({ row: r, job, rule: ruleScore(job, profile, s, facts) });
+    const hash = r.content_hash ?? jobContentHash(job);
+    if (!r.content_hash) setHash.run(hash, r.id);
+    const rule = ruleScore(job, profile, s, facts);
+    const cached = cacheGet<LlmScore>(db, `score:${hash}:${profileKey}`);
+    if (cached) { applyLlm({ row: r, rule }, cached); stats.llmCacheHits = (stats.llmCacheHits ?? 0) + 1; continue; }
+    if (budgetLeft-- > 0) refine.push({ row: r, job, rule, hash });
   }
-  if (llm) {
-    refine.sort((a, b) => b.rule.score - a.rule.score);
-    const batch = refine.slice(0, s.caps.llmScoringPerRun);
-    let i = 0;
+  if (llm && refine.length) {
+    const batches: (typeof refine)[] = [];
+    for (let i = 0; i < refine.length; i += 10) batches.push(refine.slice(i, i + 10));
+    let bi = 0;
+    let stop = false;
     const worker = async () => {
-      while (i < batch.length) {
-        const it = batch[i++];
+      while (!stop && bi < batches.length) {
+        const batch = batches[bi++];
         try {
-          const l = await llmRefine(llm, it.job, profile);
-          const c = combine(it.rule, l);
-          const status = !c.eligible ? "ineligible" : c.score >= s.scoreThreshold ? "scored" : "below_threshold";
-          upd.run(c.score, it.rule.score, l.score, JSON.stringify(c.reasons), c.eligible ? 1 : 0, status, it.row.id);
-        } catch (e) { log.warn(`llm scoring failed for job ${it.row.id}: ${(e as Error).message}`); }
+          const res = await llmScoreBatch(llm, batch.map((x) => x.job), profile);
+          res.forEach((l, k) => {
+            if (!l) return;
+            cachePut(db, `score:${batch[k].hash}:${profileKey}`, l);
+            applyLlm(batch[k], l);
+          });
+          stats.llmScored = (stats.llmScored ?? 0) + res.filter(Boolean).length;
+        } catch (e) {
+          if (e instanceof BudgetExceededError) { stop = true; log.warn("LLM budget reached: rules-only for the rest of the day"); }
+          else log.warn(`llm batch scoring failed: ${(e as Error).message}`);
+        }
       }
     };
-    await Promise.all([worker(), worker(), worker()]);
+    await Promise.all([worker(), worker()]);
   }
   stats.aboveThreshold = (db.prepare("SELECT COUNT(*) n FROM jobs WHERE first_run_id = ? AND status = 'scored'").get(runId) as { n: number }).n;
-  audit(db, "jobs.scored", { runId, detail: { scored: stats.scored, refined: Math.min(refine.length, s.caps.llmScoringPerRun), aboveThreshold: stats.aboveThreshold } });
+  audit(db, "jobs.scored", { runId, detail: { scored: stats.scored, refined: refine.length, cacheHits: stats.llmCacheHits ?? 0, aboveThreshold: stats.aboveThreshold } });
+}
+
+function jobContentHashProfile(p: CandidateProfile): string {
+  return sha(profileSummary(p));
 }
 
 export function jobForApply(r: JobRowDb) {
@@ -269,7 +298,14 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     const blocked = companyContactBlocked(db, r.company, r.title, s.caps.sameCompanyCooldownDays);
     if (blocked) { db.prepare("UPDATE jobs SET status = 'skipped' WHERE id = ?").run(r.id); audit(db, "apply.skip", { runId, target: `${r.company} — ${r.title}`, detail: { reason: blocked } }); continue; }
     planned++;
-    const letter = await writeCoverLetter(llm, r, profile, cv.text, facts);
+    // one letter per company + role + CV version (reused across reposts/sources)
+    const letterKey = `letter:${r.company_norm}|${r.role_norm}|${cv.versionId}`;
+    let letter = cacheGet<string>(db, letterKey);
+    if (!letter) {
+      try { letter = await writeCoverLetter(llm, r, profile, cv.text, facts); }
+      catch (e) { if (e instanceof BudgetExceededError) letter = await writeCoverLetter(null, r, profile, cv.text, facts); else throw e; }
+      cachePut(db, letterKey, letter);
+    }
     audit(db, "apply.attempt", { runId, dryRun, target: `${r.company} — ${r.title}`, detail: { jobId: r.id, ats: r.ats, score: r.score } });
     let res;
     try {

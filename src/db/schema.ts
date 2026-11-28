@@ -183,4 +183,27 @@ export const MIGRATIONS: string[] = [
 
   CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `,
+  /* 2: token budget + content-hash caches */ `
+  CREATE TABLE llm_usage (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL,
+    day TEXT NOT NULL,                            -- local YYYY-MM-DD
+    stage TEXT NOT NULL,                          -- scoring | profile | cv_review | cv_gaps | letter | email | reply | form_map | other
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+    estimated INTEGER NOT NULL DEFAULT 0,         -- 1 = char/4 estimate (no usage in CLI output)
+    ok INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE INDEX llm_usage_day ON llm_usage(day);
+  ALTER TABLE jobs ADD COLUMN content_hash TEXT;
+  CREATE INDEX jobs_content_hash ON jobs(content_hash);
+  CREATE TABLE llm_cache (
+    key TEXT PRIMARY KEY,                         -- e.g. score:<contentHash>:<profileHash>, letter:<company|role|cv>
+    value TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];

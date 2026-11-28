@@ -715,6 +715,7 @@ async function resolveWithLlm(q: Question, ctx: AnswerContext): Promise<{ answer
       system: `${MAP_SYSTEM}\n\n${DATA_RULES}`,
       prompt,
       tier: "fast",
+      stage: "form_map",
       timeoutMs: 60_000,
       schema: {
         type: "object",

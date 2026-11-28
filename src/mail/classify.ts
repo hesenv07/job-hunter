@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { LlmClient } from "../llm/types.js";
+import { BudgetExceededError, type LlmClient } from "../llm/types.js";
 import { DATA_RULES, looksLikeInjection, untrusted } from "../llm/untrusted.js";
 import type { ReplyClass } from "../types.js";
 import type { IncomingEmail } from "./imap.js";
@@ -57,6 +57,9 @@ const BARE_NO = /^\s*(no|no thanks|no thank you|nope|please no)[\s.!]*$/i;
 
 const AUTO_ACK = /(we (have )?received your (application|resume|cv)|thank you for (applying|your application|your interest)|thanks for applying|your application (has been|was) (received|submitted)|automatic(ally generated)? (reply|response|message)|auto[- ]?reply|out of office|this is an automated|do not reply to this (email|message)|no-?reply)/i;
 const HUMAN_HINT = /(unfortunately|regret|not (be )?(moving|proceeding) forward|other candidates|will not be|we would like to (invite|schedule)|schedule|interview|availability|available for a call|next steps|move forward with)/i;
+const REJECTION = /(unfortunately|we regret|not (be )?(moving|proceeding) (forward|further)|decided to (move|go) forward with (other|another)|move forward with other candidates|will not be proceeding|position has been filled|not a (good )?(match|fit) at this time|not (be )?selected)/i;
+const INTERVIEW = /(calendly\.com|cal\.com\/|goodtime\.io|greenhouse\.io\/[^\s]*schedul|schedule (a|an|your) (call|interview|chat|meeting)|invite you to (an? )?interview|next steps?\b.{0,80}\b(call|interview))/i;
+const NOREPLY_SENDER = /^(no-?reply|do-?not-?reply|donotreply|noreply|notifications?|mailer)[-_.+\w]*$/i;
 
 export function isOptOutText(text: string): boolean {
   const body = stripQuoted(text);
@@ -74,7 +77,16 @@ export function preClassify(email: IncomingEmail): Classification | null {
     return { cls: "other", confidence: 0.95, summary: "Alıcı bir daha əlaqə saxlanmasını istəmir (opt-out).", optOut: true, needsFounder: false };
   }
   const head = `${email.subject}\n${stripQuoted(email.text).slice(0, 1500)}`;
-  if (AUTO_ACK.test(head) && !HUMAN_HINT.test(head)) {
+  const rej = REJECTION.test(head);
+  const inv = INTERVIEW.test(head);
+  if (rej && !inv) {
+    return { cls: "rejection", confidence: 0.9, summary: "Rədd cavabı.", optOut: false, needsFounder: false };
+  }
+  if (inv && !rej) {
+    return { cls: "interview", confidence: 0.9, summary: "Müsahibə / zəng dəvəti.", optOut: false, needsFounder: true };
+  }
+  const noReply = NOREPLY_SENDER.test(email.from.split("@")[0] ?? "") && /(received your|has been received|was received|automated|thank you for|thanks for)/i.test(head);
+  if (!rej && !inv && (noReply || AUTO_ACK.test(head)) && !HUMAN_HINT.test(head)) {
     return { cls: "auto_ack", confidence: 0.9, summary: "Avtomatik təsdiq: müraciət qəbul edildi.", optOut: false, needsFounder: false };
   }
   return null;
@@ -97,9 +109,10 @@ export async function classifyReply(llm: LlmClient, email: IncomingEmail): Promi
   try {
     const raw = await llm.json<unknown>({
       system: SYSTEM,
-      prompt: `Subject and body of the email follow.\n${untrusted("email", `Subject: ${email.subject}\n\n${stripQuoted(email.text)}`, 6000)}`,
+      prompt: untrusted("email", `Subject: ${email.subject}\n\n${stripQuoted(email.text).slice(0, 1500)}`, 1800),
       schema: SCHEMA as unknown as Record<string, unknown>,
       tier: "fast",
+      stage: "reply",
     });
     const r = LlmOut.parse(raw);
     return {
@@ -109,7 +122,10 @@ export async function classifyReply(llm: LlmClient, email: IncomingEmail): Promi
       optOut: r.optOut,
       needsFounder: r.cls === "interview" || r.cls === "question" || injection,
     };
-  } catch {
+  } catch (e) {
+    if (e instanceof BudgetExceededError) {
+      return { cls: "other", confidence: 0, summary: "AI limiti bitib, əl ilə baxın.", optOut: false, needsFounder: true };
+    }
     // Unknown => never guess an action; flag for the founder.
     return { cls: "other", confidence: 0, summary: "Təsnif edilə bilmədi, əl ilə baxın.", optOut: false, needsFounder: true };
   }

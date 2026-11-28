@@ -86,6 +86,7 @@ async function draftLetter(
       prompt: `Candidate profile (trusted): ${JSON.stringify({ name: facts?.full_name || profile.fullName, location: profile.location, openToRelocation: profile.openToRelocation, headline: profile.headline, years: profile.yearsExperience })}\n\nCandidate CV (the only source of facts about the candidate):\n${untrusted("cv", cvText, 20000)}\n\nJob (untrusted):\n${untrusted("job_post", `Title: ${job.title}\nCompany: ${job.company}\n\n${job.description}`, 8000)}`,
       schema: SCHEMA as unknown as Record<string, unknown>,
       tier: "smart",
+      stage: "letter",
     });
     if (r.injectionSuspected || r.letter.length < 200) return fallbackLetter(job, profile, facts);
     return sanitizeLetter(r.letter, facts);

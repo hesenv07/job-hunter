@@ -3,7 +3,7 @@ import type { Overview } from "../../../src/server/api-types";
 import { post, put } from "../api";
 import { useGet } from "../hooks";
 import { t, type Key } from "../i18n";
-import { Async, Card, Chip, PageHeader, fmtDate, fmtMs } from "../ui";
+import { Async, Bar, Card, Chip, PageHeader, fmtDate, fmtMs } from "../ui";
 
 const SETUP: { id: keyof Overview["setup"]; label: Key; hint: Key; optional?: boolean }[] = [
   { id: "cv", label: "setup_cv", hint: "setup_cv_hint" },
@@ -18,6 +18,79 @@ function stateOf(o: Overview): { tone: "good" | "warn" | "bad" | "info"; label: 
   if (o.paused) return { tone: "warn", label: "state_paused", desc: "state_paused_desc" };
   if (o.dryRun) return { tone: "info", label: "state_dry", desc: "state_dry_desc" };
   return { tone: "good", label: "state_running", desc: "state_running_desc" };
+}
+
+interface LlmUsage {
+  today: { day: string; total: number; budget: number; calls: number; byStage: Record<string, { calls: number; tokens: number }> };
+  days: { day: string; total: number; calls: number }[];
+}
+
+const nf = (n: number) => n.toLocaleString("az");
+
+function AiCard() {
+  const f = useGet<LlmUsage>("/llm-usage", 30000);
+  return (
+    <Card title={t("ai_title")}>
+      <Async f={f}>
+        {(u) => {
+          const { today: d } = u;
+          const over = d.budget > 0 && d.total >= d.budget;
+          const pct = d.budget > 0 ? d.total / d.budget : 0;
+          const rows = Object.entries(d.byStage).sort((a, b) => b[1].tokens - a[1].tokens);
+          const max = Math.max(1, ...u.days.map((x) => x.total));
+          return (
+            <>
+              <p>
+                <strong>{nf(d.total)}</strong> / {nf(d.budget)} {t("ai_budget")} · {d.calls} {t("ai_calls")}
+              </p>
+              <Bar value={d.total} max={d.budget} tone={over ? "bad" : pct > 0.8 ? "warn" : "info"} label={`${t("ai_title")}: ${nf(d.total)} / ${nf(d.budget)}`} />
+              {over && <p className="alert alert-err">{t("ai_over")}</p>}
+              {rows.length === 0 ? (
+                <p className="muted">{t("ai_none")}</p>
+              ) : (
+                <div className="table-wrap" style={{ marginTop: 12 }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t("ai_stage")}</th>
+                        <th className="num">{t("ai_calls")}</th>
+                        <th className="num">{t("ai_tokens")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map(([k, v]) => (
+                        <tr key={k}>
+                          <td>{az_stage(k)}</td>
+                          <td className="num">{v.calls}</td>
+                          <td className="num">{nf(v.tokens)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <h3>{t("ai_last14")}</h3>
+              <svg className="spark" viewBox="0 0 280 60" preserveAspectRatio="none" role="img" aria-label={t("ai_last14")}>
+                {u.days.map((x, i) => {
+                  const h = Math.max(1, (x.total / max) * 56);
+                  return (
+                    <rect key={x.day} x={i * 20 + 2} y={58 - h} width={16} height={h} rx={2} className={i === u.days.length - 1 ? "spark-cur" : "spark-bar"}>
+                      <title>{`${x.day}: ${nf(x.total)}`}</title>
+                    </rect>
+                  );
+                })}
+              </svg>
+            </>
+          );
+        }}
+      </Async>
+    </Card>
+  );
+}
+
+function az_stage(k: string): string {
+  const key = `stage_${k}` as Key;
+  return (t(key) as string | undefined) ?? k;
 }
 
 export function Today() {
@@ -201,6 +274,8 @@ export function Today() {
           );
         }}
       </Async>
+
+      <AiCard />
 
       <Card title={t("summary_title")}>
         <Async f={sum}>{(s) => <p className="prewrap">{s.text}</p>}</Async>

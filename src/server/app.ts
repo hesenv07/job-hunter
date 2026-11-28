@@ -12,6 +12,7 @@ import { audit } from "../core/audit.js";
 import { findActiveCv } from "../cv/extract.js";
 import { computeFeedback } from "../cv/feedback.js";
 import { findClaude } from "../llm/claudeCli.js";
+import { usageView } from "../llm/usage.js";
 import type { ApplicationRow, AuditRow, CvView, JobRow, ManualLink, OutreachRow, Overview, Paged, ReplyRow, RunSummary } from "./api-types.js";
 
 export interface ServerDeps {
@@ -233,6 +234,7 @@ export function createApp(deps: ServerDeps): Hono {
   });
 
   app.get("/api/summary/today", (c) => c.json(deps.summaryToday()));
+  app.get("/api/llm-usage", (c) => c.json(usageView(db, loadSettings().llmDailyTokenBudget, 14)));
 
   app.get("/api/manual-links", (c) => {
     const rows = db.prepare("SELECT * FROM manual_links ORDER BY id DESC").all() as Record<string, any>[];

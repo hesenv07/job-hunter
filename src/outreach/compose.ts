@@ -146,6 +146,7 @@ async function generate(
         prompt: attempt === 0 ? prompt : `${prompt}\n\nThe previous attempt was rejected by validation. Keep it shorter, with no links, emails or unlisted skills.`,
         schema: SCHEMA as unknown as Record<string, unknown>,
         tier: "smart",
+        stage: "email",
       });
       if (typeof r?.subject !== "string" || typeof r?.body !== "string") continue;
       const body = cleanBody(r.body);

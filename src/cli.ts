@@ -55,7 +55,7 @@ async function main() {
       const st = await loadCvState(db, llm, { forceProfile: flag(args, "--reprofile") });
       if (!st) { console.log(`No CV found. Put your CV (PDF/DOCX) in: ${paths.cvDir}`); process.exitCode = 1; return; }
       const profile = applyOverrides(st.profile, loadFacts(), loadSettings());
-      const rep = await analyzeCv(db, llm, { cvVersionId: st.versionId, text: st.text, pages: st.pages, ext: st.cv.ext, profile });
+      const rep = await analyzeCv(db, llm, { cvVersionId: st.versionId, text: st.text, pages: st.pages, ext: st.cv.ext, profile, forceReview: flag(args, "--force") });
       console.log(JSON.stringify({ profile: { targetRoles: profile.targetRoles, seniority: profile.seniority, years: profile.yearsExperience, skills: profile.primarySkills }, report: rep }, null, 2));
       break;
     }

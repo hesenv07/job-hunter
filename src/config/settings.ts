@@ -15,6 +15,10 @@ export const DEFAULT_SETTINGS: Settings = {
   scoreThreshold: 70,
   minMonthlyUsd: 1500,
   excludePartTime: false,
+  models: { fast: "haiku", smart: "sonnet" },
+  llmDailyTokenBudget: 150000,
+  llmJobsPerDay: 25,
+  cvReviewEveryDays: 7,
   caps: {
     applicationsPerDay: 25,
     emailsPerDay: 12,
@@ -50,6 +54,13 @@ export const SettingsSchema = z.object({
   scoreThreshold: z.number().int().min(0).max(100),
   minMonthlyUsd: z.number().int().min(0).max(100000),
   excludePartTime: z.boolean(),
+  models: z.object({
+    fast: z.string().min(1).max(80).refine((m) => !/opus/i.test(m), "Opus is not allowed (token cost)"),
+    smart: z.string().min(1).max(80).refine((m) => !/opus/i.test(m), "Opus is not allowed (token cost)"),
+  }),
+  llmDailyTokenBudget: z.number().int().min(0).max(5_000_000),
+  llmJobsPerDay: z.number().int().min(0).max(500),
+  cvReviewEveryDays: z.number().int().min(1).max(60),
   caps: z.object({
     applicationsPerDay: z.number().int().min(0).max(100),
     emailsPerDay: z.number().int().min(0).max(50),

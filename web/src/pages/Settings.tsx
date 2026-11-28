@@ -114,6 +114,24 @@ function SettingsForm({ initial }: { initial: Settings }) {
         <Num label={t("s_minMonthlyUsd")} help={t("s_minMonthlyUsd_help")} value={s.minMonthlyUsd} max={100000} onChange={(v) => set("minMonthlyUsd", v)} />
       </Card>
 
+      <Card title={t("s_ai")}>
+        <div className="grid2">
+          <div className="field">
+            <label htmlFor="m-fast">{t("s_models_fast")}</label>
+            <input id="m-fast" value={s.models.fast} onChange={(e) => set("models", { ...s.models, fast: e.target.value })} />
+            <div className="help">{t("s_models_help")}</div>
+          </div>
+          <div className="field">
+            <label htmlFor="m-smart">{t("s_models_smart")}</label>
+            <input id="m-smart" value={s.models.smart} onChange={(e) => set("models", { ...s.models, smart: e.target.value })} />
+            <div className="help">{t("s_models_help")}</div>
+          </div>
+          <Num label={t("s_llmDailyTokenBudget")} help={t("s_llmDailyTokenBudget_help")} value={s.llmDailyTokenBudget} max={100000000} onChange={(v) => set("llmDailyTokenBudget", v)} />
+          <Num label={t("s_llmJobsPerDay")} help={t("s_llmJobsPerDay_help")} value={s.llmJobsPerDay} max={1000} onChange={(v) => set("llmJobsPerDay", v)} />
+          <Num label={t("s_cvReviewEveryDays")} help={t("s_cvReviewEveryDays_help")} value={s.cvReviewEveryDays} min={1} max={365} onChange={(v) => set("cvReviewEveryDays", v)} />
+        </div>
+      </Card>
+
       <Card title={t("s_caps")}>
         <div className="grid2">
           {CAPS.map((c) => (

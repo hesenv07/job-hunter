@@ -68,7 +68,7 @@ const cv: CvView = {
 
 let settings: Settings = {
   paused: false, dryRun: true, targetRoles: [], extraKeywords: ["distributed systems"], countriesInclude: [], countriesExclude: ["Russia"],
-  remote: true, relocation: true, scoreThreshold: 70, minMonthlyUsd: 1500, excludePartTime: false,
+  remote: true, relocation: true, scoreThreshold: 70, minMonthlyUsd: 1500, excludePartTime: false, models: { fast: "haiku", smart: "sonnet" }, llmDailyTokenBudget: 150000, llmJobsPerDay: 25, cvReviewEveryDays: 7,
   caps: { applicationsPerDay: 25, emailsPerDay: 12, emailSpacingSeconds: 180, warmupStart: 5, warmupStep: 2, followUpAfterDays: 7, llmScoringPerRun: 30, sameCompanyCooldownDays: 60 },
   blacklist: { companies: ["Evil Corp"], keywords: ["crypto"], countries: [] },
   sources: { remotive: true, remoteok: true, hn: true, lever: false },
@@ -88,6 +88,11 @@ const overview: Overview = {
   nextRunAt: new Date(now + 5 * 3600_000).toISOString(),
 };
 
+const llmUsage = {
+  today: { day: new Date(now).toISOString().slice(0, 10), total: 98400, budget: 150000, calls: 17, byStage: { scoring: { calls: 6, tokens: 61200 }, letter: { calls: 4, tokens: 18900 }, email: { calls: 3, tokens: 9300 }, reply: { calls: 2, tokens: 4100 }, form_map: { calls: 2, tokens: 4900 } } as Record<string, { calls: number; tokens: number }> },
+  days: Array.from({ length: 14 }, (_, i) => ({ day: new Date(now - (13 - i) * 86400_000).toISOString().slice(0, 10), total: 40000 + ((i * 37123) % 100000), calls: 6 + (i % 9) })),
+};
+
 const audit: AuditRow[] = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, ts: ago(i), action: ["run.start", "apply.dry_run", "email.queued", "score.done"][i % 4]!, target: i % 2 ? `https://example.com/jobs/${i}` : null, dryRun: i % 3 === 0, detail: i % 2 ? { jobId: i, score: 80 } : {} }));
 
 function page<T>(items: T[], params: URLSearchParams): Paged<T> {
@@ -104,6 +109,7 @@ export async function mockRequest(method: string, path: string, body?: unknown):
   if (method === "GET") {
     switch (p) {
       case "/overview": return overview;
+      case "/llm-usage": return llmUsage;
       case "/summary/today": return { text: "Bu gün 37 yeni iş tapıldı, 9-u hədd üstündədir. 3 müraciət sizin müdaxilənizi gözləyir. 1 müsahibə dəvəti gəldi (Globex).", html: "" };
       case "/jobs": {
         const q = (params.get("q") ?? "").toLowerCase();

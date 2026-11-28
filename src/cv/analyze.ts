@@ -6,6 +6,7 @@ import { untrusted } from "../llm/untrusted.js";
 import { SKILL_VOCAB, containsSkill } from "./skills.js";
 import { computeFeedback, feedbackInsights } from "./feedback.js";
 import { readCvContext } from "./extract.js";
+import { cacheGet, cachePut } from "../llm/usage.js";
 import { STYLE_RULES } from "../core/style.js";
 
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
@@ -168,6 +169,7 @@ export async function llmReview(llm: LlmClient, cvText: string, profile: Candida
     prompt: `Target roles: ${profile.targetRoles.join(", ")}\nKeywords frequent in matching job posts but absent from the CV (only suggest them if the candidate truly has that experience): ${missing.map((m) => `${m.keyword} (${m.demandPct}%)`).join(", ") || "n/a"}\n\nCV:\n${untrusted("cv", cvText, 30000)}`,
     schema: LLM_SCHEMA as unknown as Record<string, unknown>,
     tier: "smart",
+    stage: "cv_review",
   });
 }
 
@@ -196,6 +198,7 @@ export async function contextGaps(llm: LlmClient, cvText: string, notes: string)
     prompt: `CV:\n${untrusted("cv", cvText, 30000)}\n\nNotes:\n${untrusted("founder_notes", notes, 20000)}`,
     schema: GAP_SCHEMA as unknown as Record<string, unknown>,
     tier: "smart",
+    stage: "cv_gaps",
   });
   return r.gaps;
 }
@@ -206,23 +209,33 @@ const SEV = { high: 0, medium: 1, low: 2 } as const;
 export async function analyzeCv(
   db: DB,
   llm: LlmClient | null,
-  opts: { cvVersionId: number; text: string; pages: number | null; ext: string; profile: CandidateProfile; runId?: number | null },
+  opts: { cvVersionId: number; text: string; pages: number | null; ext: string; profile: CandidateProfile; runId?: number | null; reviewEveryDays?: number; forceReview?: boolean },
 ): Promise<CvReport> {
   const issues = ruleChecks({ text: opts.text, pages: opts.pages, ext: opts.ext });
   const missing = missingKeywords(db, opts.text, opts.profile);
   if (missing.length) {
     issues.push({ severity: missing[0].demandPct >= 40 ? "high" : "medium", category: "keywords", message: `Keywords common in your matching jobs are missing from the CV: ${missing.slice(0, 8).map((m) => `${m.keyword} (${m.demandPct}%)`).join(", ")}.`, suggestion: "If you have real experience with any of these, name them explicitly in Skills and in a bullet that shows how you used them. Skip the ones you don't have." });
   }
-  let llmScore: number | null = null;
-  if (llm) {
+  // LLM review is cached per CV file + founder notes; re-run only when they change or after reviewEveryDays.
+  const ctx = readCvContext();
+  const key = `cvreview:${opts.cvVersionId}:${ctx?.sha256 ?? "none"}`;
+  type Cached = { at: string; overall: number; issues: CvIssue[]; gaps?: CvReport["contextGaps"] };
+  let review = cacheGet<Cached>(db, key);
+  const maxAge = (opts.reviewEveryDays ?? 7) * 86400000;
+  const fresh = review && Date.now() - Date.parse(review.at) < maxAge;
+  if (llm && (!fresh || opts.forceReview)) {
     try {
       const r = await llmReview(llm, opts.text, opts.profile, missing);
-      llmScore = r.overall;
-      for (const i of r.issues) if (!issues.some((x) => x.category === i.category && x.message === i.message)) issues.push(i);
+      let gaps: CvReport["contextGaps"];
+      if (ctx) { try { gaps = await contextGaps(llm, opts.text, ctx.text); } catch { /* optional */ } }
+      review = { at: now(), overall: r.overall, issues: r.issues, gaps };
+      cachePut(db, key, review);
     } catch (e) {
-      issues.push({ severity: "low", category: "other", message: "AI review was unavailable for this run.", suggestion: `Rule-based checks only. (${(e as Error).message.slice(0, 80)})` });
+      if (!review) issues.push({ severity: "low", category: "other", message: "AI review was unavailable for this run.", suggestion: `Rule-based checks only. (${(e as Error).message.slice(0, 80)})` });
     }
   }
+  const llmScore: number | null = review ? review.overall : null;
+  if (review) for (const i of review.issues) if (!issues.some((x) => x.category === i.category && x.message === i.message)) issues.push(i);
   issues.sort((a, b) => SEV[a.severity] - SEV[b.severity]);
   const penalty = issues.reduce((s, i) => s + (i.severity === "high" ? 12 : i.severity === "medium" ? 6 : 2), 0);
   const ruleScore = Math.max(0, 100 - penalty);
@@ -235,10 +248,7 @@ export async function analyzeCv(
     feedbackInsights: feedbackInsights(computeFeedback(db)),
     generatedAt: now(),
   };
-  const ctx = readCvContext();
-  if (llm && ctx) {
-    try { report.contextGaps = await contextGaps(llm, opts.text, ctx.text); } catch { /* optional */ }
-  }
+  if (review?.gaps) report.contextGaps = review.gaps;
   db.prepare("INSERT INTO cv_reports(cv_version_id, run_id, report_json, created_at) VALUES (?,?,?,?)").run(opts.cvVersionId, opts.runId ?? null, JSON.stringify(report), report.generatedAt);
   return report;
 }

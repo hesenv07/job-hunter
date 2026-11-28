@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { freshEnv } from "../helpers.js";
 import { now, type DB } from "../../src/db/index.js";
+import { localDay } from "../../src/llm/usage.js";
 import { buildDailySummary, instantAlert } from "../../src/notify/summary.js";
 
 let db: DB;
@@ -79,6 +80,12 @@ describe("buildDailySummary", () => {
     expect(s.text).toContain("Göndərilən müraciətlər: 0");
     expect(s.text).toContain("Soyuq e-poçtlar: 0");
     expect(s.text).toContain("Sınaq e-poçtlar (göndərilməyib): 1");
+  });
+  it("includes the AI token usage line", () => {
+    db.prepare("INSERT INTO llm_usage(ts, day, stage, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, estimated, ok) VALUES (?,?,?,?,?,?,?,?,?,?)").run(ts, localDay(), "reply", "haiku", 2000, 500, 0, 0, 0, 1);
+    const s = buildDailySummary(db, { kind: "run" });
+    expect(s.text).toContain("AI token: 3k / 150k (1 çağırış: reply 3k)");
+    expect(s.html).toContain("AI token: 3k / 150k");
   });
   it("works on an empty database and rejects a bad date", () => {
     expect(buildDailySummary(db, { kind: "run" }).text).toContain("Tapılan vakansiyalar: 0");
