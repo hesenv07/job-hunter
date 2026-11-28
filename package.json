@@ -26,7 +26,9 @@
     "scan": "node scripts/secret-scan.mjs --all",
     "setup:gmail": "zsh scripts/setup-gmail.sh",
     "install:mac": "zsh scripts/install.sh",
-    "prepare": "git config core.hooksPath .githooks || true"
+    "prepare": "git config core.hooksPath .githooks || true",
+    "setup:telegram": "tsx scripts/setup-telegram.ts",
+    "uninstall:mac": "zsh scripts/uninstall.sh"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

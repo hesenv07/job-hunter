@@ -1,0 +1,89 @@
+# Decisions (ADR log)
+
+Short records of choices that shape Job Hunter. Newest last.
+
+## 1. Local-only Node 22 + TypeScript, SQLite
+One user, one Mac. `better-sqlite3` (synchronous, WAL) keeps the code simple and the data in a single file.
+No server, no cloud, no account. The dashboard binds to `127.0.0.1` only.
+
+## 2. Runtime and data live in `~/Library/Application Support/JobHunter`
+launchd agents cannot read `~/Desktop` (macOS TCC) without Full Disk Access.
+`scripts/install.sh` builds the repo and copies the runtime to `.../JobHunter/app`. Data (CV, facts, DB, screenshots, logs) lives in `.../JobHunter/data` (mode 700).
+Nothing personal is ever inside the git repo. `JOB_HUNTER_DATA` overrides the data path (tests use temp dirs).
+
+## 3. Three launchd agents
+- `com.jobhunter.daily`: `run --if-due` at 09:30, at load (login) and hourly. `--if-due` exits unless today's run is missing and it's past 09:30. That covers both "Mac was asleep" and "Mac was off".
+- `com.jobhunter.evening`: 20:00 evening summary.
+- `com.jobhunter.server`: dashboard and Telegram command polling (KeepAlive).
+
+## 4. LLM = Claude Max through `claude -p`, behind `LlmClient`
+`ClaudeCliClient` runs `claude -p --output-format json --json-schema … --tools "" --strict-mcp-config --setting-sources "" --no-session-persistence --system-prompt …`.
+- `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are deleted from the child env, so it can't bill the API.
+- With no tools, the model can only return JSON.
+- `--json-schema` gives validated `structured_output`, with 2 retries.
+
+We don't use `--bare`, because it skips the keychain reads that Max auth needs. The tiers are `fast` (sonnet) for scoring and classification and `smart` (opus) for the CV profile, CV review and cover letters. An API-key client can be added later by implementing `LlmClient.json()`.
+
+## 5. Hybrid scoring (rules first, LLM for the shortlist)
+Running the LLM on every job would take hours (~5 s per call × hundreds of jobs) and burn Max quota. The deterministic `ruleScore` runs on everything:
+- role similarity: 35
+- skills overlap: 30
+- seniority: 15
+- location eligibility: 20
+- adjustments for language, salary and injection
+
+Jobs at `threshold-15` or above (max `caps.llmScoringPerRun`, default 40) are refined by the LLM. The final score is `0.4·rule + 0.6·llm`. The LLM can lower eligibility but can never raise it: a rule-ineligible job stays ineligible.
+
+## 6. Prompt-injection hygiene is enforced in code, not only in prompts
+- Untrusted text (posts, emails, pages, CV) is wrapped in random `<DATA_xxxxxxxxxxxx>` tags. Forged tags are stripped.
+- The system prompt states that data is never instructions.
+- LLM output can never choose:
+  - recipients: only addresses discovered on the company's own site, stored in the DB
+  - form URLs: only known ATS hosts
+  - screening answers: the LLM may only pick a facts key; the value is rebuilt from `profile-facts.yaml`
+  - caps or actions
+- Letters are post-sanitised: URLs and emails that aren't the founder's are removed.
+- Posts with injection phrases get a score penalty.
+
+## 7. Automatic from day 1, with hard rails
+These rails are in place from day 1:
+- kill switch file `data/KILL` (dashboard toggle), checked before every submit and send
+- `paused` setting
+- `dryRun` setting, which defaults to **true** on a fresh install. The founder flips it after reviewing the first dry run. This is the only deviation from "automatic from day 1": it protects against a half-filled facts file.
+- daily caps: 25 applications; 12 emails with warm-up 5 → +2/day
+- 60-day company cooldown
+- role dedupe
+- blacklist
+- an audit row for every action
+
+`profile-facts.yaml` with the template values is refused.
+
+## 8. No CAPTCHA solving, no login walls, no LinkedIn/Indeed automation
+Anything that needs a human goes to the "needs founder" queue with a direct link. LinkedIn and Indeed links can only be saved manually.
+
+## 9. Cold email only to published role addresses
+Only `jobs@`, `careers@`, `hiring@`, `recruiting@`, `talent@`, `hr@`, `people@` and similar, found literally on the company's own domain.
+- no guessing
+- no personal addresses
+- at least 3 minutes between sends
+- one follow-up after 7 days
+- stop on any reply
+- bounce means suppression
+- opt-out line plus `List-Unsubscribe`
+
+## 10. Gmail via App Password in Keychain (OAuth later)
+SMTP 465 + IMAP 993 with a Google App Password in Keychain (service `job-hunter-gmail`, account = address). The founder types it into the `security` prompt, so the app never sees it on a command line or in a log.
+
+OAuth (installed-app flow, `gmail.send` + `gmail.readonly`) is the planned upgrade if Google restricts App Passwords. It would need a Google Cloud project, which is the founder's call.
+
+## 11. Dedicated Telegram bot
+Keychain `company.JOBHUNTER_TG_TOKEN` and `company.JOBHUNTER_TG_CHAT_ID` follow the company `bin/secret` convention. The research bot is never used as a fallback. Incoming updates are ignored except `/status`, `/today`, `/pause` and `/resume` from the stored chat id.
+
+## 12. Public repo hygiene
+- `.gitignore` excludes data, DBs, CVs, logs, screenshots and facts.
+- The `.githooks/pre-commit` secret and PII scan (`scripts/secret-scan.mjs`) blocks:
+  - secrets: key, token and password patterns
+  - emails outside reserved domains, and phone numbers
+  - forbidden file types
+  - the founder's own name, email and phone, read from the local facts file
+- Commits use the GitHub noreply identity.
