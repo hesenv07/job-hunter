@@ -37,6 +37,8 @@ export interface JobPosting {
   /** Direct application URL if known (ATS form). */
   applyUrl: string | null;
   ats: AtsKind | null;
+  /** Company website if the source exposes it (used for public careers-email discovery). */
+  companyUrl?: string | null;
   /** ATS board token / company slug (e.g. greenhouse board "stripe"). */
   atsCompany: string | null;
   salaryMin: number | null;

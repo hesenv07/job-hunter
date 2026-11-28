@@ -63,7 +63,7 @@ const RULES = [
     id: "email-address",
     re: /\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/g,
     allow: (m) =>
-      /@(example\.(com|org|net)|test\.(com|local)|anthropic\.com|users\.noreply\.github\.com|localhost)$/i.test(m) ||
+      /@(example\.(com|org|net)|test\.(com|local)|anthropic\.com|users\.noreply\.github\.com|localhost)$/i.test(m) || /\.(example|invalid|test|localhost)$/i.test(m) ||
       /^(noreply|no-reply|jobs|careers|hiring|hr|recruiting|talent|you|me|someone|founder|test|user|jane\.doe|john\.doe|applicant|candidate)@/i.test(m) ||
       /\.(png|jpe?g|svg|gif|webp)$/i.test(m) || /@\d/.test(m),
   },
