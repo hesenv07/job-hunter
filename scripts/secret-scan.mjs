@@ -96,7 +96,10 @@ function loadPersonalBlocklist() {
   return [...out];
 }
 
-const personal = loadPersonalBlocklist();
+// The repo's own public URL (e.g. github.com/<owner>/job-hunter) is not personal data.
+let repoUrl = "";
+try { repoUrl = git("remote", "get-url", "origin").trim().replace(/\.git$/, "").toLowerCase(); } catch { /* no remote */ }
+const personal = loadPersonalBlocklist().filter((p) => !(repoUrl && p.startsWith("http") && repoUrl.startsWith(p.replace(/\/+$/, ""))));
 const findings = [];
 const BINARY_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".zip", ".gz"]);
 const SKIP_CONTENT = [/^package-lock\.json$/, /^scripts\/secret-scan\.mjs$/, /^tests\/secret-scan\.test\.ts$/];
