@@ -1,0 +1,4 @@
+{"data":[
+{"slug":"backend-dev-example-1","company_name":"Beispiel GmbH","title":"Backend Developer (m/w/d)","description":"<p>We offer relocation support and a visa sponsorship program.</p>","remote":false,"url":"https://www.arbeitnow.com/jobs/companies/beispiel-gmbh/backend-dev-example-1","tags":["Engineering"],"job_types":["Full Time"],"location":"Berlin","created_at":1795891219},
+{"slug":"remote-ops-example-2","company_name":"Muster AG","title":"Ops Engineer","description":"<p>Fully remote team.</p>","remote":true,"url":"https://www.arbeitnow.com/jobs/companies/muster-ag/remote-ops-example-2","tags":[],"job_types":[],"location":"Europe (remote)","created_at":1795891000}
+],"links":{"first":"https://www.arbeitnow.com/api/job-board-api?page=1","next":null}}

@@ -1,0 +1,5 @@
+{"jobs":[
+{"id":111,"title":"Senior Backend Engineer","company_name":"Example GH","absolute_url":"https://job-boards.greenhouse.io/examplegh/jobs/111","location":{"name":"Remote - EMEA"},"first_published":"2026-11-23T17:02:31-05:00","updated_at":"2026-11-26T17:42:31-05:00","content":"&lt;div&gt;&lt;p&gt;Build services &amp;amp; APIs.&lt;/p&gt;&lt;/div&gt;","departments":[{"name":"Engineering"}],"pay_input_ranges":[{"min_cents":9000000,"max_cents":12000000,"currency_type":"USD"}]},
+{"id":112,"title":"Account Executive","company_name":"Example GH","absolute_url":"https://job-boards.greenhouse.io/examplegh/jobs/112","location":{"name":"New York, NY"},"first_published":"2026-11-20T10:00:00-05:00","content":"&lt;p&gt;Sell things. Onsite in our NYC office.&lt;/p&gt;","departments":[]},
+{"id":113,"title":"Platform Engineer","company_name":"Example GH","absolute_url":"https://job-boards.greenhouse.io/examplegh/jobs/113","location":{"name":"Berlin, Germany"},"content":"&lt;p&gt;We provide relocation support for candidates moving to Berlin.&lt;/p&gt;","departments":[]}
+]}

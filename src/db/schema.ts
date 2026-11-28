@@ -72,6 +72,7 @@ export const MIGRATIONS: string[] = [
     url TEXT NOT NULL,
     apply_url TEXT,
     ats TEXT,
+    company_url TEXT,
     ats_company TEXT,
     salary_min REAL,
     salary_max REAL,

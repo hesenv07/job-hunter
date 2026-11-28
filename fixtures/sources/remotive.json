@@ -1,0 +1,4 @@
+{"job-count":2,"jobs":[
+{"id":1001,"url":"https://remotive.com/remote-jobs/software-dev/senior-backend-engineer-1001","title":"Senior Backend Engineer","company_name":"Acme Example","category":"Software Development","tags":["python","aws"],"job_type":"full_time","publication_date":"2026-11-25T11:26:35","candidate_required_location":"Europe, EMEA","salary":"$80,000 - $120,000","description":"<p>Build APIs. We offer <strong>relocation assistance</strong> and visa sponsorship for exceptional candidates.</p><ul><li>Python</li></ul>"},
+{"id":1002,"url":"javascript:alert(1)","title":"Bad URL job","company_name":"Evil","description":"x"}
+]}

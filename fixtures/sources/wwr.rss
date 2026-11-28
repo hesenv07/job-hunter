@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss">
+  <channel>
+    <title>We Work Remotely</title>
+    <link>https://weworkremotely.com/remote-jobs.rss</link>
+    <item>
+      <title>Example Corp: Staff Platform Engineer</title>
+      <region>Europe Only</region>
+      <country></country>
+      <skills>Go, Kubernetes</skills>
+      <category>DevOps and Sysadmin</category>
+      <type>Full-Time</type>
+      <description>&lt;p&gt;&lt;strong&gt;Headquarters:&lt;/strong&gt; Berlin, Germany&lt;/p&gt;&lt;p&gt;Join us. Relocation to Berlin is supported.&lt;/p&gt;</description>
+      <pubDate>Sat, 28 Nov 2026 21:00:48 +0000</pubDate>
+      <guid>https://weworkremotely.com/remote-jobs/example-corp-staff-platform-engineer</guid>
+      <link>https://weworkremotely.com/remote-jobs/example-corp-staff-platform-engineer</link>
+    </item>
+    <item>
+      <title>Solo Title Without Company</title>
+      <description>&lt;p&gt;Hello&lt;/p&gt;</description>
+      <guid>https://weworkremotely.com/remote-jobs/solo</guid>
+      <link>https://weworkremotely.com/remote-jobs/solo</link>
+    </item>
+  </channel>
+</rss>
