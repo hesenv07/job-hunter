@@ -103,14 +103,26 @@ export interface Settings {
   scheduleMinute: number;       // 30
 }
 
-/** Founder-maintained truthful facts used to answer screening questions. */
+export interface LanguageFact { language: string; level?: string }
+export interface EducationFact { degree?: string; field?: string; school?: string; year?: number | string }
+
+/**
+ * Founder-maintained truthful facts used to answer screening questions.
+ * Any value that is the string "TODO" (or starts with "TODO") is an UNCONFIRMED field: it is treated
+ * as missing by the answer engine and blocks loading (see factsTodos in config/facts.ts).
+ */
 export interface ProfileFacts {
   full_name: string;
   first_name?: string;
   last_name?: string;
   email: string;
   phone?: string;
+  /** Free-form "City, Country". Falls back for current_city / current_country. */
   location?: string;
+  current_city?: string;
+  current_country?: string;
+  /** Citizenships, e.g. ["Azerbaijan"]. */
+  citizenship?: string[];
   linkedin?: string;
   github?: string;
   website?: string;
@@ -118,21 +130,63 @@ export interface ProfileFacts {
   current_company?: string;
   current_title?: string;
   years_experience?: number;
-  work_authorization?: Record<string, string>; // e.g. { "EU": "needs sponsorship", "US": "needs sponsorship" }
+  /** Per skill, total years: { typescript: 6, react: 5 }. Aliases (react.js, node, ts) are understood. */
+  skill_years?: Record<string, number>;
+  /** Keys: EU, UK, US, CA, other (or a country name). Value is free text, e.g. "needs sponsorship". */
+  work_authorization?: Record<string, string>;
   requires_sponsorship?: boolean;
   willing_to_relocate?: boolean;
+  /** Where you would relocate to (countries/regions). Empty/omitted = anywhere when willing_to_relocate. */
+  relocation_regions?: string[];
+  relocation_assistance_needed?: boolean;
   remote_ok?: boolean;
+  /** e.g. "UTC+4, overlaps 09:00-17:00 CET". */
+  remote_timezone_overlap?: string;
   notice_period?: string;
   earliest_start?: string;
+  /** Legacy single values (still used when no region/currency-specific value applies). */
   salary_expectation?: string;
   salary_expectation_usd_year?: number;
-  languages?: string[];
+  salary_expectations?: {
+    remote_monthly_usd?: number | string;
+    eu_annual_eur?: number | string;
+    uk_annual_gbp?: number | string;
+    us_annual_usd?: number | string;
+    other?: string;
+  };
+  /** "full-time", "contract", "B2B", ... */
+  employment_types?: string[];
+  languages?: Array<string | LanguageFact>;
+  /** Highest first. */
+  education?: Array<string | EducationFact>;
   pronouns?: string;
   how_did_you_hear?: string;
+  /** Who referred you (name), or null when nobody did. */
+  referral?: string | null;
+  /** Company names you have previously been employed by. */
+  previously_employed_at?: string[];
+  over_18?: boolean;
+  background_check_ok?: boolean;
+  /** e.g. "none". */
+  security_clearance?: string;
+  /** Maximum travel you accept, percent of time (0 = none). */
+  travel_max_percent?: number;
   /** Extra Q&A the founder approves: lowercased question fragment -> answer. */
   answers?: Record<string, string>;
   /** EEO / demographic: default "Decline to self-identify". */
   eeo_default?: string;
+  /** Per-question demographic answers; omitted ones fall back to eeo_default. */
+  eeo?: { gender?: string; race?: string; veteran?: string; disability?: string };
+  consent_policy?: {
+    /** Tick privacy / data-processing-for-this-application boxes (default true). */
+    privacy_data_processing?: boolean;
+    /** Always treated as false: marketing opt-ins are never ticked. */
+    marketing?: boolean;
+    /** Always "founder": arbitration / waivers are never accepted automatically. */
+    arbitration?: string;
+    /** "yes" lets "I certify the information is accurate" boxes be ticked; otherwise founder decides. */
+    certify_truthful?: "founder" | "yes";
+  };
 }
 
 export type ApplicationStatus =
@@ -173,5 +227,7 @@ export interface CvReport {
   issues: CvIssue[];
   missingKeywords: { keyword: string; demandPct: number }[];
   feedbackInsights: string[];
+  /** Facts in the founder's private notes (data/cv/context.md) that the CV does not show. */
+  contextGaps?: { item: string; evidence: string; suggestion: string }[];
   generatedAt: string;
 }

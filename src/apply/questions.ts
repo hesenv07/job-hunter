@@ -1,4 +1,5 @@
-import type { ProfileFacts } from "../types.js";
+import type { EducationFact, LanguageFact, ProfileFacts } from "../types.js";
+import { stripTodos } from "../config/facts.js";
 import type { LlmClient } from "../llm/types.js";
 import { DATA_RULES, untrusted } from "../llm/untrusted.js";
 import { log } from "../core/log.js";
@@ -35,6 +36,8 @@ export interface AnswerContext {
   facts: ProfileFacts;
   coverLetter: string;
   llm?: LlmClient;
+  /** The company being applied to (for "have you worked at <Company> before"). */
+  company?: string;
 }
 
 export interface Resolved { answer: Answer | null; source: "answers" | "rule" | "llm" | "none"; factKey?: string }
@@ -67,6 +70,8 @@ export function detectRegion(n: string): string | null {
 }
 
 const ALIASES: Record<string, string[]> = {
+  ca: ["ca", "canada"],
+  canada: ["ca", "canada"],
   us: ["us", "usa", "u s", "united states", "america"],
   uk: ["uk", "united kingdom", "great britain", "britain", "gb"],
   eu: ["eu", "european union", "europe", "eea"],
@@ -84,6 +89,7 @@ function lookupAuth(facts: ProfileFacts, region: string): { key: string; value: 
   if (EU_MEMBERS.includes(region)) {
     for (const [nk, k, v] of entries) if (ALIASES.eu.includes(nk)) return { key: k, value: v };
   }
+  for (const [nk, k, v] of entries) if (nk === "other") return { key: k, value: v };
   return null;
 }
 
@@ -186,10 +192,126 @@ const EEO_RE = /\b(gender|sex)\b|\brace\b|ethnic|hispanic|latino|veteran|militar
 const AUTH_PHRASE = /authori[sz]ed|authori[sz]ation|eligible to work|legally (able|entitled|permitted|allowed|work)|right to work|work permit|permission to work|allowed to work|legal right/;
 const WITHOUT_SPONSOR = /without (the need for |requiring |needing |any )?(visa )?sponsor|no (visa )?sponsorship (needed|required)/;
 
-type Rule = { name: string; test: (n: string, q: Question) => boolean; resolve: (f: ProfileFacts, n: string, q: Question) => Fact | null };
+type Extra = { company?: string };
+type Rule = {
+  name: string;
+  test: (n: string, q: Question, f: ProfileFacts) => boolean;
+  resolve: (f: ProfileFacts, n: string, q: Question, x: Extra) => Fact | null;
+};
 
 const str = (key: string, v: string | undefined | null): Fact | null => (v ? { key, text: v } : null);
 const yn = (key: string, v: boolean | undefined): Fact | null => (v === undefined ? null : { key, bool: v });
+const hasWord = (hay: string, needle: string) => !!needle && new RegExp(`(^| )${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`).test(hay);
+const numFact = (key: string, v: number | string | undefined): Fact | null => {
+  if (v === undefined || v === "") return null;
+  if (typeof v === "number") return { key, num: v, text: String(v) };
+  const cleaned = v.replace(/[,\s]/g, "");
+  return /^\d+(\.\d+)?$/.test(cleaned) ? { key, num: Number(cleaned), text: cleaned } : { key, text: v };
+};
+
+// ---- languages / education / skills helpers
+const langName = (l: string | LanguageFact) => (typeof l === "string" ? l : l.language);
+const langLevel = (l: string | LanguageFact) => (typeof l === "string" ? undefined : l.level);
+const langNames = (f: ProfileFacts) => (f.languages ?? []).map(langName);
+const LOW_LEVEL = /\b(basic|beginner|elementary|a1|a2|none|limited)\b/;
+
+const SKILL_ALIAS: Record<string, string> = {
+  reactjs: "react", nodejs: "node", ts: "typescript", golang: "go", postgres: "postgresql", k8s: "kubernetes",
+  js: "javascript", py: "python", vuejs: "vue", nextjs: "next", expressjs: "express", nestjs: "nest",
+};
+export function canonSkill(s: string): string {
+  let n = norm(s);
+  if (n.endsWith(" js")) n = n.slice(0, -3);
+  return SKILL_ALIAS[n] ?? SKILL_ALIAS[n.replace(/ /g, "")] ?? n;
+}
+function skillVariants(canon: string): string[] {
+  const v = new Set([canon, `${canon} js`, `${canon}js`]);
+  for (const [a, c] of Object.entries(SKILL_ALIAS)) if (c === canon) v.add(a);
+  return [...v];
+}
+/** Years for the skill named in the label: number, null (a skill is asked but unknown), or undefined (not a skill question). */
+function skillYears(f: ProfileFacts, n: string): number | null | undefined {
+  if (!/\b(years?|yrs?)\b/.test(n)) return undefined;
+  let best: { len: number; v: number } | null = null;
+  for (const [k, v] of Object.entries(f.skill_years ?? {})) {
+    if (typeof v !== "number") continue;
+    for (const variant of skillVariants(canonSkill(k))) {
+      if (hasWord(n, variant) && (!best || variant.length > best.len)) best = { len: variant.length, v };
+    }
+  }
+  if (best) return best.v;
+  const marker = /\b(?:experience|years|yrs)(?: do you have| have you had| have you)? (?:with|using|working with|building with) (?!total\b|your\b|the\b|us\b)\S/.test(n)
+    || /how many years (?:have you )?(?:worked|been working|used|worked with) (?!in total)\S/.test(n);
+  return marker ? null : undefined;
+}
+
+const eduItem = (e: string | EducationFact): EducationFact => (typeof e === "string" ? { degree: e } : e);
+function degreeVariants(d: string): string[] {
+  const n = norm(d);
+  if (/bachelor|\bbsc\b|\bb ?s\b|\bb ?a\b|undergraduate/.test(n)) return ["bachelor", "bachelors", "bsc", "undergraduate"];
+  if (/master|\bmsc\b|\bm ?s\b|\bm ?a\b|\bmba\b/.test(n)) return ["master", "masters", "msc", "graduate"];
+  if (/phd|doctor/.test(n)) return ["phd", "doctorate", "doctoral"];
+  return [];
+}
+
+// ---- region matching for relocation / citizenship
+function regionCovers(regionStr: string, target: string): boolean | null {
+  const rn = norm(regionStr);
+  if (hasWord(target, rn)) return true;
+  const tr = detectRegion(target);
+  const rr = detectRegion(rn) ?? rn;
+  if (tr === null) return null; // unrecognised place: cannot tell
+  if (tr === rr) return true;
+  if (rr === "eu" && EU_MEMBERS.includes(tr)) return true;
+  return false;
+}
+function citizenOf(f: ProfileFacts, region: string): boolean | null {
+  if (!f.citizenship?.length) return null;
+  const names = ALIASES[region] ?? [region];
+  return f.citizenship.some((c) => { const nc = norm(c); return names.includes(nc) || (region === "eu" && EU_MEMBERS.includes(nc)); });
+}
+
+// ---- travel option pick, e.g. "0-25%", "Up to 10%", "None"
+function pickPercentOption(opts: string[], pct: number): string | null {
+  for (const o of opts) {
+    const no = norm(o);
+    const nums = (o.match(/\d+/g) ?? []).map(Number);
+    if (!nums.length) { if (pct === 0 && /\b(none|no travel|never)\b/.test(no)) return o; continue; }
+    if (/up to|less than|under|max|no more than|<|at most/.test(o.toLowerCase())) { if (pct <= nums[0]) return o; continue; }
+    if (nums.length >= 2) { if (pct >= nums[0] && pct <= nums[1]) return o; continue; }
+    if (pct === nums[0]) return o;
+  }
+  return null;
+}
+
+function salaryFact(f: ProfileFacts, n: string, q: Question): Fact | null {
+  const raw = q.label.toLowerCase();
+  const se = f.salary_expectations ?? {};
+  const eur = /\beur\b|euro|€/.test(raw), gbp = /\bgbp\b|pound|£|sterling/.test(raw), usd = /\busd\b|dollar|\$/.test(raw);
+  const monthly = /\bmonth(ly)?\b|per month|\/ ?mo\b/.test(raw);
+  const remote = /\bremote\b/.test(n);
+  if (eur) return monthly ? null : numFact("salary_expectations.eu_annual_eur", se.eu_annual_eur);
+  if (gbp) return monthly ? null : numFact("salary_expectations.uk_annual_gbp", se.uk_annual_gbp);
+  if (usd) {
+    if (monthly) return numFact("salary_expectations.remote_monthly_usd", se.remote_monthly_usd);
+    return numFact("salary_expectations.us_annual_usd", se.us_annual_usd ?? f.salary_expectation_usd_year);
+  }
+  if (monthly && remote) return numFact("salary_expectations.remote_monthly_usd", se.remote_monthly_usd);
+  const region = detectRegion(n);
+  if (region === "uk" && se.uk_annual_gbp !== undefined) return numFact("salary_expectations.uk_annual_gbp", se.uk_annual_gbp);
+  if (region === "us" && (se.us_annual_usd ?? f.salary_expectation_usd_year) !== undefined) return numFact("salary_expectations.us_annual_usd", se.us_annual_usd ?? f.salary_expectation_usd_year);
+  if (region === "eu" && se.eu_annual_eur !== undefined) return numFact("salary_expectations.eu_annual_eur", se.eu_annual_eur);
+  if (q.inputType === "number") {
+    const v = f.salary_expectation_usd_year ?? se.us_annual_usd;
+    return v === undefined ? null : numFact("salary_expectation_usd_year", v);
+  }
+  if (f.salary_expectation) return { key: "salary_expectation", text: f.salary_expectation };
+  if (se.other) return { key: "salary_expectations.other", text: se.other };
+  if (f.salary_expectation_usd_year !== undefined) return numFact("salary_expectation_usd_year", f.salary_expectation_usd_year);
+  return null;
+}
+
+const EMP_KW: Array<[string, RegExp]> = [["b2b", /\bb2b\b/], ["contract", /\bcontract(or|ing)?\b/], ["freelance", /\bfreelanc/], ["full time", /\bfull time\b/], ["part time", /\bpart time\b/]];
 
 const RULES: Rule[] = [
   { name: "pronouns", test: (n) => /\bpronouns?\b/.test(n), resolve: (f) => str("pronouns", f.pronouns) },
@@ -202,6 +324,46 @@ const RULES: Rule[] = [
   { name: "github", test: (n) => /github/.test(n), resolve: (f) => str("github", f.github) },
   { name: "portfolio", test: (n) => /portfolio/.test(n), resolve: (f) => str("portfolio", f.portfolio ?? f.website) },
   { name: "website", test: (n, q) => /\bwebsite\b|\bweb site\b|personal (site|url|page)|\bhomepage\b|^url$/.test(n) && q.kind !== "checkbox", resolve: (f) => str("website", f.website ?? f.portfolio) },
+  {
+    name: "over_18",
+    test: (n) => /\b(over|above|at least|older than) (the age of )?(18|eighteen)\b|\b18 years (of age|old)\b|\bage of (18|eighteen)\b|legal (working )?age|minimum age/.test(n),
+    resolve: (f) => yn("over_18", f.over_18),
+  },
+  {
+    name: "background_check",
+    test: (n) => /background (check|screening|investigation|verification)/.test(n),
+    resolve: (f) => yn("background_check_ok", f.background_check_ok),
+  },
+  {
+    name: "security_clearance",
+    test: (n) => /security clearance|\bclearance\b/.test(n),
+    resolve: (f, _n, q) => {
+      const v = f.security_clearance;
+      if (!v) return null;
+      if (isBoolish(q)) return { key: "security_clearance", bool: !/^(none|no|n a|not applicable|nil|0)\b/.test(norm(v)) };
+      return { key: "security_clearance", text: v };
+    },
+  },
+  {
+    name: "travel",
+    test: (n) => /\btravel(l?ing)?\b/.test(n),
+    resolve: (f, _n, q) => {
+      const pct = f.travel_max_percent;
+      if (pct === undefined) return null;
+      if (isBoolish(q)) return { key: "travel_max_percent", bool: pct > 0 };
+      if (CHOICE_KINDS.has(q.kind)) { const o = pickPercentOption(q.options ?? [], pct); return o ? { key: "travel_max_percent", text: o } : null; }
+      return { key: "travel_max_percent", num: pct, text: q.inputType === "number" ? String(pct) : `${pct}%` };
+    },
+  },
+  {
+    name: "citizenship",
+    test: (n) => /citizenship|nationality|citizen of|are you a citizen|\bcitizen\b/.test(n) && !AUTH_PHRASE.test(n),
+    resolve: (f, n, q) => {
+      if (!f.citizenship?.length) return null;
+      if (isBoolish(q)) { const region = detectRegion(n); const b = region ? citizenOf(f, region) : null; return b === null ? null : { key: "citizenship", bool: b }; }
+      return { key: "citizenship", list: f.citizenship, text: f.citizenship.join(", ") };
+    },
+  },
   // authorization / sponsorship before "location"-ish rules (they mention countries)
   {
     name: "work_authorization",
@@ -221,26 +383,94 @@ const RULES: Rule[] = [
       return yn("requires_sponsorship", f.requires_sponsorship);
     },
   },
-  { name: "relocation", test: (n) => /relocat/.test(n), resolve: (f) => yn("willing_to_relocate", f.willing_to_relocate) },
-  { name: "remote", test: (n) => /\bremote(ly)?\b|work from home/.test(n) && !/\bon site\b|\bonsite\b|office/.test(n), resolve: (f) => yn("remote_ok", f.remote_ok) },
+  {
+    name: "relocation_assistance",
+    test: (n) => /relocation (assistance|package|support|allowance|benefit|bonus|help)|(assist|help|support).*relocat|relocat.*(assist|package|stipend)/.test(n),
+    resolve: (f) => yn("relocation_assistance_needed", f.relocation_assistance_needed),
+  },
+  {
+    name: "relocation",
+    test: (n) => /relocat/.test(n),
+    resolve: (f, n) => {
+      if (f.willing_to_relocate === undefined) return null;
+      const m = n.match(/(?:relocat\w*|move|moving) (?:to|within|in|into) (.+)/);
+      const regs = f.relocation_regions ?? [];
+      if (m && f.willing_to_relocate && regs.length) {
+        let any = false; let unknown = true;
+        for (const r of regs) { const c = regionCovers(r, m[1]); if (c === true) any = true; if (c !== null) unknown = false; }
+        if (any) return { key: "relocation_regions", bool: true };
+        return unknown ? null : { key: "relocation_regions", bool: false };
+      }
+      return yn("willing_to_relocate", f.willing_to_relocate);
+    },
+  },
+  {
+    name: "employment_type",
+    test: (n) => /employment type|type of (employment|role|contract|engagement)|(full|part) time|\bb2b\b|\bfreelanc|contract(or)? (work|role|basis|position)|\bcontract\b.*\b(open|willing|available|interested)\b|(open|willing|available|interested).*\bcontract/.test(n) && !/contractual|employment agreement/.test(n),
+    resolve: (f, n, q) => {
+      const types = (f.employment_types ?? []).map(norm);
+      if (!types.length) return null;
+      const kw = EMP_KW.find(([, re]) => re.test(n));
+      const yesNo = (q.options ?? []).some((o) => /^(yes|no)\b/.test(norm(o)));
+      if (kw && (yesNo || q.kind === "checkbox")) return { key: "employment_types", bool: types.some((t) => t.includes(kw[0]) || (kw[0] === "contract" && /contract|b2b|freelanc/.test(t))) };
+      return { key: "employment_types", list: f.employment_types, text: (f.employment_types ?? []).join(", ") };
+    },
+  },
+  { name: "remote", test: (n) => /\bremote(ly)?\b|work from home/.test(n) && !/\bon site\b|\bonsite\b|office|time zone|timezone|overlap|salary|compensation|monthly/.test(n), resolve: (f) => yn("remote_ok", f.remote_ok) },
+  {
+    name: "timezone",
+    test: (n) => /time ?zones?|overlap|working hours|hours of overlap/.test(n),
+    resolve: (f, _n, q) => (isBoolish(q) ? null : str("remote_timezone_overlap", f.remote_timezone_overlap)),
+  },
   { name: "notice", test: (n) => /notice period|\bnotice\b.*\b(weeks|days|months)\b|how much notice/.test(n), resolve: (f) => str("notice_period", f.notice_period) },
   { name: "start", test: (n) => /start date|earliest.*start|available to start|when can you start|availability|available from|date available/.test(n), resolve: (f) => str("earliest_start", f.earliest_start) },
   {
     name: "salary",
     test: (n) => /salary|compensation|pay expectation|expected (pay|ctc|rate)|desired (pay|rate)|remuneration/.test(n),
-    resolve: (f, _n, q) => {
-      if (q.inputType === "number" && f.salary_expectation_usd_year !== undefined) return { key: "salary_expectation_usd_year", num: f.salary_expectation_usd_year };
-      if (f.salary_expectation) return { key: "salary_expectation", text: f.salary_expectation };
-      if (f.salary_expectation_usd_year !== undefined) return { key: "salary_expectation_usd_year", num: f.salary_expectation_usd_year, text: String(f.salary_expectation_usd_year) };
-      return null;
+    resolve: (f, n, q) => salaryFact(f, n, q),
+  },
+  {
+    name: "language_level",
+    test: (n, _q, f) => langNames(f).some((l) => hasWord(n, norm(l))) && /level|proficien|fluen|speak|cefr|native/.test(n),
+    resolve: (f, n, q) => {
+      const item = (f.languages ?? []).find((l) => hasWord(n, norm(langName(l))));
+      if (!item) return null;
+      const level = langLevel(item);
+      if (isBoolish(q)) return { key: "languages", bool: !(level && LOW_LEVEL.test(norm(level))) };
+      return level ? { key: "languages", text: level } : null;
     },
   },
   {
     name: "languages",
     test: (n) => /\blanguages?\b/.test(n) && /speak|fluen|proficien|which|what|spoken|know/.test(n),
-    resolve: (f) => (f.languages?.length ? { key: "languages", list: f.languages, text: f.languages.join(", ") } : null),
+    resolve: (f) => (langNames(f).length ? { key: "languages", list: langNames(f), text: langNames(f).join(", ") } : null),
   },
   { name: "hear", test: (n) => /how did you (hear|find|learn)|where did you (hear|find|learn)|referral source|how you heard|source of (application|referral)/.test(n), resolve: (f) => str("how_did_you_hear", f.how_did_you_hear) },
+  {
+    name: "referral",
+    test: (n) => /\breferred\b|referrer|employee referral|referral name|who referred|\breferral\b/.test(n),
+    resolve: (f, _n, q) => {
+      if (isBoolish(q)) return f.referral === undefined ? null : { key: "referral", bool: !!f.referral };
+      return f.referral ? { key: "referral", text: f.referral } : null;
+    },
+  },
+  {
+    name: "previously_employed",
+    test: (n) => /(previously|ever|formerly) (been )?(worked|employed)|worked (here|for us|for this company|at \w+) before|former (employee|employer)|previous(ly)? (an )?employee/.test(n),
+    resolve: (f, _n, _q, x) => {
+      const list = f.previously_employed_at;
+      if (!list) return null;
+      if (list.length === 0) return { key: "previously_employed_at", bool: false };
+      if (!x.company) return null;
+      const c = norm(x.company);
+      return { key: "previously_employed_at", bool: list.some((e) => { const ne = norm(e); return !!ne && (ne === c || c.includes(ne) || ne.includes(c)); }) };
+    },
+  },
+  {
+    name: "skill_years",
+    test: (n, _q, f) => skillYears(f, n) !== undefined,
+    resolve: (f, n) => { const y = skillYears(f, n); return typeof y === "number" ? { key: "skill_years", num: y, text: String(y) } : null; },
+  },
   {
     name: "years",
     test: (n) => /years.*experience|experience.*years|how many years/.test(n) && !/\b(experience|years|yrs) (do you have )?(with|in|using|working|building|developing|managing|as)\b/.test(n),
@@ -248,12 +478,31 @@ const RULES: Rule[] = [
   },
   { name: "current_company", test: (n) => /current (company|employer|organi[sz]ation)|\bemployer\b|present company|^company$|^org$|^organi[sz]ation$/.test(n), resolve: (f) => str("current_company", f.current_company) },
   { name: "current_title", test: (n) => /current (job |position |role )?(title|role|position)|present (title|role)|^job title$|^title$/.test(n), resolve: (f) => str("current_title", f.current_title) },
-  { name: "location", test: (n) => /\blocation\b|\bcity\b|where (are you|do you) (based|located|live)|country of residence|current country|place of residence|\bresidence\b|\bcountry\b|\baddress\b/.test(n), resolve: (f) => str("location", f.location) },
   {
-    name: "eeo",
-    test: (n) => EEO_RE.test(n),
-    resolve: (f) => ({ key: "eeo_default", text: f.eeo_default ?? "Decline to self-identify" }),
+    name: "education",
+    test: (n, q) => (/highest (level of )?(education|degree|qualification)|level of education|education level|\bdegree\b|field of study|\bmajor\b|area of study|\b(school|university|college|institution)\b|graduation|graduat(ed|e) (in|year)/.test(n)) && !/high school/.test(n) && !isBoolish(q),
+    resolve: (f, n, q) => {
+      const e = f.education?.length ? eduItem(f.education[0]) : null;
+      if (!e) return null;
+      if (/graduation|graduat(ed|e) (in|year)/.test(n)) return e.year === undefined ? null : { key: "education", text: String(e.year), num: Number(e.year) || undefined };
+      if (/field of study|\bmajor\b|area of study/.test(n)) return str("education", e.field);
+      if (/\b(school|university|college|institution)\b/.test(n)) return str("education", e.school);
+      if (!e.degree) return null;
+      return { key: "education", text: e.degree, list: degreeVariants(e.degree) };
+    },
   },
+  {
+    name: "location",
+    test: (n) => /\blocation\b|\bcity\b|where (are you|do you) (based|located|live)|country of residence|current country|place of residence|\bresidence\b|\bcountry\b|\baddress\b/.test(n),
+    resolve: (f, n) => {
+      const country = /\bcountry\b/.test(n) && !/\bcity\b/.test(n);
+      const city = /\bcity\b/.test(n) && !/\bcountry\b/.test(n);
+      if (country) return str("current_country", f.current_country ?? f.location);
+      if (city) return str("current_city", f.current_city ?? f.location);
+      return str("location", f.location ?? ([f.current_city, f.current_country].filter(Boolean).join(", ") || undefined));
+    },
+  },
+  { name: "eeo", test: (n) => EEO_RE.test(n), resolve: (f) => ({ key: "eeo_default", text: f.eeo_default ?? "Decline to self-identify" }) },
 ];
 
 const stripQ = (s: string) => norm(s);
@@ -274,9 +523,10 @@ function isBoolish(q: Question): boolean {
   return q.kind === "checkbox" || ((q.kind === "radio" || q.kind === "select" || q.kind === "buttons") && (q.options ?? []).some((o) => /^(yes|no)\b/.test(norm(o))));
 }
 
-/** EEO choice: prefer a "decline" option, else the option matching eeo_default; never guess a demographic. */
-function answerEeo(q: Question, facts: ProfileFacts): Answer | null {
-  const deflt = facts.eeo_default ?? "Decline to self-identify";
+/** EEO choice: the per-field eeo value (or eeo_default); prefers a "decline" option; never guesses a demographic. */
+function answerEeo(q: Question, facts: ProfileFacts, n: string): Answer | null {
+  const sub = /disabilit/.test(n) ? "disability" : /veteran|military/.test(n) ? "veteran" : /\brace\b|ethnic|hispanic|latino/.test(n) ? "race" : /\b(gender|sex)\b|transgender/.test(n) ? "gender" : null;
+  const deflt = (sub ? facts.eeo?.[sub] : undefined) ?? facts.eeo_default ?? "Decline to self-identify";
   const opts = q.options ?? [];
   if (q.kind === "checkbox") return null; // never tick a demographic box
   if (CHOICE_KINDS.has(q.kind) || q.kind === "checkboxgroup") {
@@ -312,6 +562,15 @@ function resolveRules(q: Question, ctx: AnswerContext): { answer: Answer | null;
   const ans = findAnswersFact(ctx.facts, [labelN]);
   if (ans) return { answer: build(q, ans), factKey: ans.key, matched: true };
 
+  // "I certify the information is accurate": only when the founder opted in (consent_policy.certify_truthful: yes).
+  const CERTIFY = /certif|truthful|accurate|true and (correct|complete)|information (provided )?(is|are) (true|accurate|correct)/;
+  const CERTIFY_HARD = /\bterms\b|arbitrat|background|non[- ]?compete|\bcosts?\b|\bfees?\b|waive|\bnda\b/;
+  if (q.kind === "checkbox" && labelN && CERTIFY.test(labelN) && !CERTIFY_HARD.test(labelN)) {
+    return ctx.facts.consent_policy?.certify_truthful === "yes"
+      ? { answer: { kind: "check", checked: true }, matched: true, factKey: "consent_policy.certify_truthful" }
+      : { answer: null, matched: true, factKey: "policy:certify-founder" };
+  }
+
   // Commitment-style checkbox that is not purely a privacy/data-processing consent: founder decides.
   if (q.kind === "checkbox" && labelN && RISKY_COMMIT.test(labelN) && !(DATA_CONSENT.test(labelN) && !/\bterms\b|arbitrat|certif|background|non[- ]?compete|\bcosts?\b|\bfees?\b/.test(labelN))) {
     return { answer: null, matched: true, factKey: "policy:commitment-founder" };
@@ -325,13 +584,14 @@ function resolveRules(q: Question, ctx: AnswerContext): { answer: Answer | null;
       return { answer: { kind: "text", value: ctx.coverLetter }, factKey: "cover_letter", matched: true };
     }
     for (const rule of RULES) {
-      if (!rule.test(t, q)) continue;
-      if (rule.name === "eeo") return { answer: answerEeo(q, ctx.facts), factKey: "eeo_default", matched: true };
-      const fact = rule.resolve(ctx.facts, t, q);
+      if (!rule.test(t, q, ctx.facts)) continue;
+      if (rule.name === "eeo") return { answer: answerEeo(q, ctx.facts, t), factKey: "eeo", matched: true };
+      const fact = rule.resolve(ctx.facts, t, q, { company: ctx.company });
       return { answer: fact ? build(q, fact) : null, factKey: fact?.key, matched: true };
     }
     // data-processing consent for this application only
     if ((q.kind === "checkbox" || (isBoolish(q) && /consent|privacy|gdpr|data (processing|protection)/.test(t))) && DATA_CONSENT.test(t)) {
+      if (ctx.facts.consent_policy?.privacy_data_processing === false) return { answer: null, matched: true, factKey: "policy:data-consent-off" };
       return { answer: build(q, { key: "policy:data-consent", bool: true }), factKey: "policy:data-consent", matched: true };
     }
   }
@@ -341,14 +601,18 @@ function resolveRules(q: Question, ctx: AnswerContext): { answer: Answer | null;
 // ---------------------------------------------------------------- LLM mapper (mapping only)
 function factCatalogue(facts: ProfileFacts): Map<string, Fact> {
   const m = new Map<string, Fact>();
-  const skip = new Set(["answers", "work_authorization", "eeo_default"]);
-  for (const [k, v] of Object.entries(facts as unknown as Record<string, unknown>)) {
-    if (skip.has(k) || v === undefined || v === null) continue;
+  const skip = new Set(["answers", "work_authorization", "eeo_default", "eeo", "consent_policy"]);
+  const put = (k: string, v: unknown) => {
+    if (v === undefined || v === null) return;
     if (typeof v === "string") m.set(k, toFactFromString(k, v));
     else if (typeof v === "number") m.set(k, { key: k, num: v, text: String(v) });
     else if (typeof v === "boolean") m.set(k, { key: k, bool: v });
-    else if (Array.isArray(v)) m.set(k, { key: k, list: v.map(String), text: v.join(", ") });
-  }
+    else if (Array.isArray(v)) {
+      const items = v.map((x) => (typeof x === "object" && x ? Object.values(x as object).filter((y) => y !== undefined).join(" ") : String(x)));
+      m.set(k, { key: k, list: items, text: items.join(", ") });
+    } else if (typeof v === "object") for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) if (typeof v2 !== "object") put(`${k}.${k2}`, v2);
+  };
+  for (const [k, v] of Object.entries(facts as unknown as Record<string, unknown>)) if (!skip.has(k)) put(k, v);
   for (const [k, v] of Object.entries(facts.work_authorization ?? {})) {
     const a = parseAuthorized(v);
     m.set(`work_authorization.${k}`, a === null ? { key: `work_authorization.${k}`, text: v } : { key: `work_authorization.${k}`, bool: a, text: v });
@@ -404,7 +668,9 @@ async function resolveWithLlm(q: Question, ctx: AnswerContext): Promise<{ answer
 }
 
 // ---------------------------------------------------------------- public API
-export async function resolveQuestion(q: Question, ctx: AnswerContext): Promise<Resolved> {
+export async function resolveQuestion(q: Question, ctxIn: AnswerContext): Promise<Resolved> {
+  // Unconfirmed ("TODO") facts are missing facts: they can never reach a form.
+  const ctx: AnswerContext = { ...ctxIn, facts: stripTodos(ctxIn.facts) };
   const r = resolveRules(q, ctx);
   if (r.matched) {
     return r.answer ? { answer: r.answer, source: r.factKey && r.factKey.startsWith("answers.") ? "answers" : "rule", factKey: r.factKey } : { answer: null, source: "none", factKey: r.factKey };

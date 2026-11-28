@@ -5,6 +5,8 @@ import type { LlmClient } from "../llm/types.js";
 import { untrusted } from "../llm/untrusted.js";
 import { SKILL_VOCAB, containsSkill } from "./skills.js";
 import { computeFeedback, feedbackInsights } from "./feedback.js";
+import { readCvContext } from "./extract.js";
+import { STYLE_RULES } from "../core/style.js";
 
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11 };
 const WEAK = /\b(responsible for|worked on|helped( with)?|participated in|involved in|assisted( with)?|duties included|tasked with|in charge of)\b/i;
@@ -169,6 +171,35 @@ export async function llmReview(llm: LlmClient, cvText: string, profile: Candida
   });
 }
 
+const GAP_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["gaps"],
+  properties: {
+    gaps: {
+      type: "array",
+      maxItems: 15,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["item", "evidence", "suggestion"],
+        properties: { item: { type: "string" }, evidence: { type: "string" }, suggestion: { type: "string" } },
+      },
+    },
+  },
+} as const;
+
+/** What the founder's own notes say that the CV does not show (numbers, projects, links, roles). */
+export async function contextGaps(llm: LlmClient, cvText: string, notes: string) {
+  const r = await llm.json<{ gaps: { item: string; evidence: string; suggestion: string }[] }>({
+    system: `You compare a CV with the candidate's own private notes about the same career. List concrete facts in the NOTES that the CV is missing or states weaker (numbers, projects, links, achievements, titles, target-role keywords, open-source work, education details). Only list items that are in the notes; never invent anything. evidence = short quote from the notes; suggestion = where/how to add it to the CV in one sentence.\n${STYLE_RULES}`,
+    prompt: `CV:\n${untrusted("cv", cvText, 30000)}\n\nNotes:\n${untrusted("founder_notes", notes, 20000)}`,
+    schema: GAP_SCHEMA as unknown as Record<string, unknown>,
+    tier: "smart",
+  });
+  return r.gaps;
+}
+
 const SEV = { high: 0, medium: 1, low: 2 } as const;
 
 /** Full CV report: rules + keyword demand + LLM review + feedback-loop insights. Stored in cv_reports. */
@@ -204,6 +235,10 @@ export async function analyzeCv(
     feedbackInsights: feedbackInsights(computeFeedback(db)),
     generatedAt: now(),
   };
+  const ctx = readCvContext();
+  if (llm && ctx) {
+    try { report.contextGaps = await contextGaps(llm, opts.text, ctx.text); } catch { /* optional */ }
+  }
   db.prepare("INSERT INTO cv_reports(cv_version_id, run_id, report_json, created_at) VALUES (?,?,?,?)").run(opts.cvVersionId, opts.runId ?? null, JSON.stringify(report), report.generatedAt);
   return report;
 }

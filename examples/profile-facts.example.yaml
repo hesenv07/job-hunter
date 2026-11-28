@@ -5,16 +5,23 @@
 # and replace every value with the truth. Job Hunter answers application-form screening
 # questions ONLY from this file (plus your cover letter for free-text "why us" fields).
 # If a required question cannot be answered from here, the application is NOT submitted;
-# it is parked as "needs founder" so you can answer it yourself. Never put anything here
-# you would not want to tell an employer. Keep the file private (chmod 600).
+# it is parked as "needs founder" so you can answer it yourself.
+#
+# TODO GATE: write the word TODO (or "TODO: ask lawyer") for any value you have not confirmed yet.
+# While any TODO remains anywhere in this file, Job Hunter refuses to load it, so nothing is
+# applied or emailed. Remove the TODO (or delete the key) once the value is true.
+# Keep the file private (chmod 600). Everything below is fake: Jane Doe, .example domains, 555 numbers.
 
 # ---- Identity (required: full_name, email) ---------------------------------
-full_name: Jane Doe              # as on your CV
+full_name: Jane Doe
 first_name: Jane                 # optional; derived from full_name when omitted
 last_name: Doe                   # optional; derived from full_name when omitted
-email: jane.doe@example.com      # the address employers should reply to
+email: jane.doe@example.com
 phone: "+1 555 0100"             # include country code; quote it so YAML keeps the +
-location: "Berlin, Germany"      # current city, country (answers "where are you based?")
+location: "Berlin, Germany"      # free-form "City, Country"; fallback for the two fields below
+current_city: Berlin
+current_country: Germany
+citizenship: [Azerbaijan]        # list of citizenships
 
 # ---- Links -------------------------------------------------------------------
 linkedin: https://www.linkedin.com/in/jane-doe-example
@@ -22,47 +29,95 @@ github: https://github.com/jane-doe-example
 website: https://jane-doe.example.com        # personal site / blog
 portfolio: https://jane-doe.example.com/work # work samples (falls back to website)
 
-# ---- Current role ------------------------------------------------------------
+# ---- Current role & experience ---------------------------------------------------
 current_company: Example Corp    # leave out if currently not employed
 current_title: Senior Software Engineer
 years_experience: 8              # total professional years (number)
+# Years per skill ("How many years of experience do you have with React?"). Aliases are
+# understood (react.js = react, node = node.js, ts = typescript). A skill not listed here
+# is NEVER guessed: the question goes to you.
+skill_years:
+  typescript: 6
+  react: 5
+  node: 7
+  python: 3
+previously_employed_at: [Old Company Ltd]   # companies you worked for ("Have you worked at X before?"); [] = none
+over_18: true
+background_check_ok: true        # "Are you willing to undergo a background check?" (only answered when set)
+security_clearance: none         # e.g. none / "UK SC"
+travel_max_percent: 10           # max travel you accept, percent of your time (0 = none)
 
 # ---- Work authorization & sponsorship (be exact: these answers are legal claims) --
-# One entry per country or region you may apply to. The value is free text; a value that
-# says "authorized", "citizen", "permanent resident" counts as authorized WITHOUT
-# sponsorship; "needs sponsorship" / "requires visa" counts as NOT authorized.
-# Keys: US, UK, EU (covers EU member countries unless the country has its own key),
-# or a country name such as Canada, Germany.
+# One entry per region. Keys: EU, UK, US, CA, other (or a country name such as Germany).
+# EU also covers EU member countries unless the country has its own key; "other" is the
+# fallback for any other region. The value is free text: "authorized", "citizen", "permanent
+# resident" count as authorized WITHOUT sponsorship; "needs sponsorship" / "requires visa"
+# count as NOT authorized.
 work_authorization:
   EU: "authorized - EU Blue Card holder"
   UK: "needs sponsorship"
   US: "needs sponsorship"
-  Canada: "needs sponsorship"
+  CA: "needs sponsorship"
+  other: "needs sponsorship"
 requires_sponsorship: true       # general answer to "will you require sponsorship now or in the future?"
-willing_to_relocate: true
-remote_ok: true                  # comfortable working fully remotely
 
-# ---- Availability & compensation ----------------------------------------------
+# ---- Relocation & remote ------------------------------------------------------------
+willing_to_relocate: true
+relocation_regions: [Germany, Netherlands]   # where you would move; empty/omitted = anywhere
+relocation_assistance_needed: true           # "Do you need relocation assistance?"
+remote_ok: true                  # comfortable working fully remotely
+remote_timezone_overlap: "UTC+4, overlaps 09:00-17:00 CET"
+
+# ---- Availability, compensation, employment type ----------------------------------------
 notice_period: "4 weeks"
 earliest_start: "2026-01-15"     # ISO date (YYYY-MM-DD) works for date pickers
-salary_expectation: "90,000 EUR per year"      # free text for text boxes
-salary_expectation_usd_year: 100000            # number for numeric boxes
+salary_expectation: "90,000 EUR per year"      # legacy free text, used when the question names no currency
+salary_expectation_usd_year: 100000            # legacy number for numeric boxes
+# Picked by the currency / period named in the question; a missing value means "ask me", it is
+# never converted from another currency.
+salary_expectations:
+  remote_monthly_usd: 7000
+  eu_annual_eur: 90000
+  uk_annual_gbp: 75000
+  us_annual_usd: 110000
+  other: "Open to discuss, depends on the package"
+employment_types: [full-time, contract, B2B]
 
-# ---- Other ---------------------------------------------------------------------
-languages: [English, German]     # spoken languages; used for "which languages do you speak?"
+# ---- Languages & education ------------------------------------------------------------------
+# Either plain names or {language, level}. Levels answer "What is your German level?".
+languages:
+  - {language: English, level: Fluent}
+  - {language: German, level: Intermediate (B1)}
+  - {language: Azerbaijani, level: Native}
+# Highest first. Items are plain strings or {degree, field, school, year}.
+education:
+  - {degree: "Master's", field: Computer Science, school: Example University, year: 2018}
+  - {degree: "Bachelor's", field: Computer Science, school: Example University, year: 2016}
+
+# ---- Other ---------------------------------------------------------------------------------------
 pronouns: she/her                # optional
 how_did_you_hear: LinkedIn       # answer for "How did you hear about us?" (falls back to the option "Other")
+referral: null                   # name of the person who referred you, or null when nobody did
 
-# ---- Extra approved answers -----------------------------------------------------
-# Question fragment (case-insensitive, matched as a substring of the form label) -> the
-# answer. These win over built-in rules, so use them to override or add answers for
-# questions you want automated. Only add answers you stand behind.
+# ---- Extra approved answers --------------------------------------------------------------------------
+# Question fragment (case-insensitive substring of the form label) -> answer. These win over
+# built-in rules, except legal terms (arbitration, waivers, NDAs, fees) which are never automated.
 answers:
-  "security clearance": "No"
   "willing to travel": "Yes, up to 10%"
   "github username": "jane-doe-example"
 
-# ---- Demographic (EEO) questions -------------------------------------------------
-# Used for gender / race / veteran / disability questions. Default is to decline: the
-# option containing "decline", "prefer not" etc. is selected when the form offers one.
+# ---- Demographic (EEO) questions ----------------------------------------------------------------------------
+# Default is to decline: the option containing "decline", "prefer not" etc. is selected when offered.
 eeo_default: "Decline to self-identify"
+eeo:                             # optional per-question overrides; omitted ones use eeo_default
+  gender: "Decline to self-identify"
+  race: "Decline to self-identify"
+  veteran: "Decline to self-identify"
+  disability: "Decline to self-identify"
+
+# ---- Consent policy ----------------------------------------------------------------------------------------------
+consent_policy:
+  privacy_data_processing: true  # tick privacy / data-processing-for-this-application boxes
+  marketing: false               # informational: marketing opt-ins are NEVER ticked
+  arbitration: founder           # informational: arbitration / waivers are always left to you
+  certify_truthful: founder      # "yes" lets "I certify the information is accurate" boxes be ticked; "founder" = you decide

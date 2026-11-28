@@ -199,7 +199,7 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
     if (root === "body" && !initial.length) { await shot(page, "no-form"); return finish("needs_founder", "application form not found on page"); }
 
     const done = new Set<string>();
-    const ctxQ = { facts: input.facts, coverLetter: input.coverLetter, llm: input.llm };
+    const ctxQ = { facts: input.facts, coverLetter: input.coverLetter, llm: input.llm, company: input.job.company };
     let uploadedResume = false;
     const unanswered = new Set<string>();
 

@@ -4,6 +4,15 @@ import { extname, join } from "node:path";
 import { paths } from "../config/paths.js";
 
 export const CV_EXTENSIONS = [".pdf", ".docx", ".txt", ".md"];
+/** Optional founder notes next to the CV (positioning, numbers, target roles). Never treated as the CV itself. */
+export const CONTEXT_FILE = "context.md";
+
+export function readCvContext(dir = paths.cvDir): { text: string; sha256: string } | null {
+  const p = join(dir, CONTEXT_FILE);
+  if (!existsSync(p)) return null;
+  const text = readFileSync(p, "utf8").slice(0, 20000);
+  return { text, sha256: createHash("sha256").update(text).digest("hex") };
+}
 
 export interface CvFile { path: string; filename: string; ext: string; sha256: string; mtimeMs: number }
 
@@ -11,7 +20,7 @@ export interface CvFile { path: string; filename: string; ext: string; sha256: s
 export function findActiveCv(dir = paths.cvDir): CvFile | null {
   if (!existsSync(dir)) return null;
   const files = readdirSync(dir)
-    .filter((f) => CV_EXTENSIONS.includes(extname(f).toLowerCase()) && !f.startsWith("."))
+    .filter((f) => CV_EXTENSIONS.includes(extname(f).toLowerCase()) && !f.startsWith(".") && f.toLowerCase() !== CONTEXT_FILE)
     .map((f) => ({ f, st: statSync(join(dir, f)) }))
     .filter((x) => x.st.isFile())
     .sort((a, b) => b.st.mtimeMs - a.st.mtimeMs);

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyToJob, canAutoApply, resolveFormUrl } from "../../src/apply/index.js";
 import { setKill } from "../../src/core/killswitch.js";
 import { startFixtureServer, type FixtureServer } from "./fixtureServer.js";
-import { inputFor, jobFor, tempEnv } from "./helpers.js";
+import { FACTS, inputFor, jobFor, tempEnv } from "./helpers.js";
 
 let srv: FixtureServer;
 const env = tempEnv();
@@ -194,6 +194,18 @@ describe("post-submit and navigation guards", () => {
     const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "risky"), 13)));
     expect(res.status).toBe("needs_founder");
     expect(res.unanswered.join(" ")).toMatch(/background check/);
+    expect(srv.submissions.length).toBe(before);
+  });
+});
+
+describe("TODO facts never reach a form", () => {
+  it("a TODO value is not typed; a required field backed by TODO parks the application", async () => {
+    const before = srv.submissions.length;
+    const facts = { ...FACTS, phone: "TODO", linkedin: "TODO: confirm url" };
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "form"), 14), { facts, dryRun: true }));
+    expect(res.status).toBe("needs_founder");
+    expect(res.unanswered.join(" ")).toMatch(/LinkedIn/i);
+    expect(JSON.stringify(res.answers)).not.toMatch(/TODO/);
     expect(srv.submissions.length).toBe(before);
   });
 });

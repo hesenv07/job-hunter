@@ -165,3 +165,26 @@ describe("cover letter link check (host-exact)", () => {
     expect(s).toMatch(/https:\/\/github\.com\/janedoe\/repo/);
   });
 });
+
+describe("founder notes (data/cv/context.md)", () => {
+  it("is never picked as the CV, is fed to profile extraction as data, and drives the CV-vs-notes gap list", async () => {
+    mkdirSync(join(dir, "cv"), { recursive: true });
+    writeFileSync(join(dir, "cv", "cv.txt"), GOOD_CV);
+    writeFileSync(join(dir, "cv", "context.md"), "Notes: led 30 people; target roles: Technical Lead");
+    const llm = new FakeLlm((req) => {
+      const p = (req.schema as { properties: Record<string, unknown> }).properties;
+      if (p.targetRoles) return { ...profile, targetRoles: ["Technical Lead"] };
+      if (p.gaps) return { gaps: [{ item: "team size 30", evidence: "led 30 people", suggestion: "add to summary" }] };
+      return { overall: 70, issues: [] };
+    });
+    const st = await loadCvState(db, llm);
+    expect(st!.cv.filename).toBe("cv.txt");
+    expect(llm.calls[0].prompt).toMatch(/kind="founder_notes"/);
+    const rep = await analyzeCv(db, llm, { cvVersionId: st!.versionId, text: st!.text, pages: 1, ext: ".txt", profile: st!.profile });
+    expect(rep.contextGaps?.[0].item).toBe("team size 30");
+    // changing the notes re-derives the profile
+    writeFileSync(join(dir, "cv", "context.md"), "Notes v2");
+    await loadCvState(db, llm);
+    expect(llm.calls.filter((c) => (c.schema as { properties: Record<string, unknown> }).properties.targetRoles)).toHaveLength(2);
+  });
+});
