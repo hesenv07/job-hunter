@@ -1,0 +1,4 @@
+#!/bin/sh
+# Blocks commits that contain secrets, personal data, CVs, DBs or logs.
+PATH="/opt/homebrew/opt/node@22/bin:$PATH"
+exec node scripts/secret-scan.mjs

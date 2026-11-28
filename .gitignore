@@ -1,0 +1,34 @@
+# deps / build
+node_modules/
+dist/
+web/dist/
+coverage/
+*.tsbuildinfo
+
+# NEVER commit personal data
+data/
+.data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+logs/
+screenshots/
+cv/
+*.pdf
+*.docx
+*.doc
+profile-facts.yaml
+settings.json
+.env
+.env.*
+*.pem
+*.key
+*.p12
+secrets/
+test-results/
+playwright-report/
+.DS_Store
+STOP
+KILL
