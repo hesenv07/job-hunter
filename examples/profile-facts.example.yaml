@@ -1,0 +1,68 @@
+# Job Hunter - profile facts (TEMPLATE with fake values)
+#
+# Copy this file to:
+#   ~/Library/Application Support/JobHunter/data/profile-facts.yaml
+# and replace every value with the truth. Job Hunter answers application-form screening
+# questions ONLY from this file (plus your cover letter for free-text "why us" fields).
+# If a required question cannot be answered from here, the application is NOT submitted;
+# it is parked as "needs founder" so you can answer it yourself. Never put anything here
+# you would not want to tell an employer. Keep the file private (chmod 600).
+
+# ---- Identity (required: full_name, email) ---------------------------------
+full_name: Jane Doe              # as on your CV
+first_name: Jane                 # optional; derived from full_name when omitted
+last_name: Doe                   # optional; derived from full_name when omitted
+email: jane.doe@example.com      # the address employers should reply to
+phone: "+1 555 0100"             # include country code; quote it so YAML keeps the +
+location: "Berlin, Germany"      # current city, country (answers "where are you based?")
+
+# ---- Links -------------------------------------------------------------------
+linkedin: https://www.linkedin.com/in/jane-doe-example
+github: https://github.com/jane-doe-example
+website: https://jane-doe.example.com        # personal site / blog
+portfolio: https://jane-doe.example.com/work # work samples (falls back to website)
+
+# ---- Current role ------------------------------------------------------------
+current_company: Example Corp    # leave out if currently not employed
+current_title: Senior Software Engineer
+years_experience: 8              # total professional years (number)
+
+# ---- Work authorization & sponsorship (be exact: these answers are legal claims) --
+# One entry per country or region you may apply to. The value is free text; a value that
+# says "authorized", "citizen", "permanent resident" counts as authorized WITHOUT
+# sponsorship; "needs sponsorship" / "requires visa" counts as NOT authorized.
+# Keys: US, UK, EU (covers EU member countries unless the country has its own key),
+# or a country name such as Canada, Germany.
+work_authorization:
+  EU: "authorized - EU Blue Card holder"
+  UK: "needs sponsorship"
+  US: "needs sponsorship"
+  Canada: "needs sponsorship"
+requires_sponsorship: true       # general answer to "will you require sponsorship now or in the future?"
+willing_to_relocate: true
+remote_ok: true                  # comfortable working fully remotely
+
+# ---- Availability & compensation ----------------------------------------------
+notice_period: "4 weeks"
+earliest_start: "2026-01-15"     # ISO date (YYYY-MM-DD) works for date pickers
+salary_expectation: "90,000 EUR per year"      # free text for text boxes
+salary_expectation_usd_year: 100000            # number for numeric boxes
+
+# ---- Other ---------------------------------------------------------------------
+languages: [English, German]     # spoken languages; used for "which languages do you speak?"
+pronouns: she/her                # optional
+how_did_you_hear: LinkedIn       # answer for "How did you hear about us?" (falls back to the option "Other")
+
+# ---- Extra approved answers -----------------------------------------------------
+# Question fragment (case-insensitive, matched as a substring of the form label) -> the
+# answer. These win over built-in rules, so use them to override or add answers for
+# questions you want automated. Only add answers you stand behind.
+answers:
+  "security clearance": "No"
+  "willing to travel": "Yes, up to 10%"
+  "github username": "jane-doe-example"
+
+# ---- Demographic (EEO) questions -------------------------------------------------
+# Used for gender / race / veteran / disability questions. Default is to decline: the
+# option containing "decline", "prefer not" etc. is selected when the form offers one.
+eeo_default: "Decline to self-identify"

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Acme - Senior Engineer (fixture, Lever)</title>
+<style>body{font-family:sans-serif;max-width:720px;margin:2rem auto}.application-field{margin:1rem 0}label{display:block}</style></head>
+<body>
+<h1>Senior Engineer</h1>
+<form id="application-form" class="application-form" method="post" action="/submit/lever" enctype="multipart/form-data">
+  <div class="application-question resume"><label>Resume/CV <span class="required">✱</span><input type="file" name="resume" id="resume-upload-input" accept=".pdf,.doc,.docx,.txt,.rtf" required></label></div>
+  <div class="application-question"><label>Full name <span class="required">✱</span><input type="text" name="name" required></label></div>
+  <div class="application-question"><label>Email <span class="required">✱</span><input type="email" name="email" required></label></div>
+  <div class="application-question"><label>Phone<input type="text" name="phone"></label></div>
+  <div class="application-question"><label>Current location<input type="text" name="location"></label></div>
+  <div class="application-question"><label>Current company<input type="text" name="org"></label></div>
+  <div class="application-question"><label>LinkedIn URL<input type="text" name="urls[LinkedIn]"></label></div>
+  <div class="application-question"><label>GitHub URL<input type="text" name="urls[GitHub]"></label></div>
+  <div class="application-question"><label>Portfolio URL<input type="text" name="urls[Portfolio]"></label></div>
+  <div class="application-question"><label>Additional information<textarea name="comments" rows="4"></textarea></label></div>
+  <div class="application-question custom-question">
+    <div class="application-label">Are you legally authorized to work in the European Union? <span class="required">✱</span></div>
+    <ul><li><label><input type="radio" name="cards[abc][field0]" value="Yes" required> Yes</label></li><li><label><input type="radio" name="cards[abc][field0]" value="No"> No</label></li></ul>
+  </div>
+  <div class="application-question custom-question">
+    <div class="application-label">Will you require visa sponsorship? <span class="required">✱</span></div>
+    <ul><li><label><input type="radio" name="cards[def][field0]" value="Yes" required> Yes</label></li><li><label><input type="radio" name="cards[def][field0]" value="No"> No</label></li></ul>
+  </div>
+  <div class="application-question custom-question"><label>Languages you speak fluently<input type="text" name="cards[ghi][field0]"></label></div>
+  <div class="application-question custom-question"><label>Gender<select name="eeo[gender]"><option value="">Select ...</option><option>Male</option><option>Female</option><option>Decline to self-identify</option></select></label></div>
+  
+  <button id="btn-submit" type="submit" class="postings-btn">Submit application</button>
+</form></body></html>

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Senior Engineer - Acme (fixture, Workable)</title>
+<style>body{font-family:sans-serif;max-width:720px;margin:2rem auto}[data-ui]{margin:1rem 0}label{display:block}</style></head>
+<body>
+<h1>Senior Engineer</h1>
+<form data-ui="application-form" method="post" action="/submit/workable" enctype="multipart/form-data">
+  <h3>Personal information</h3>
+  <div data-ui="firstname"><label for="firstname">First name *</label><input id="firstname" name="firstname" type="text" required></div>
+  <div data-ui="lastname"><label for="lastname">Last name *</label><input id="lastname" name="lastname" type="text" required></div>
+  <div data-ui="email"><label for="email">Email *</label><input id="email" name="email" type="email" required></div>
+  <div data-ui="phone"><label for="phone">Phone</label><input id="phone" name="phone" type="tel"></div>
+  <div data-ui="address"><label for="address">Address</label><input id="address" name="address" type="text"></div>
+  <div data-ui="resume"><label for="resume">Resume *</label><input id="resume" name="resume" type="file" accept=".pdf,.doc,.docx,.odt,.rtf,.txt" required></div>
+  <h3>Details</h3>
+  <div data-ui="cover_letter"><label for="cover_letter">Cover letter</label><textarea id="cover_letter" name="cover_letter"></textarea></div>
+  <div data-ui="QA_1"><label for="QA_1">Are you legally authorized to work in Germany? *</label><select id="QA_1" name="QA_1" required><option value="">Select</option><option>Yes</option><option>No</option></select></div>
+  <div data-ui="QA_2"><fieldset><legend>Which languages do you speak? *</legend>
+    <label for="lang_en"><input type="checkbox" id="lang_en" name="QA_2[]" value="English"> English</label>
+    <label for="lang_de"><input type="checkbox" id="lang_de" name="QA_2[]" value="German"> German</label>
+    <label for="lang_az"><input type="checkbox" id="lang_az" name="QA_2[]" value="Azerbaijani"> Azerbaijani</label></fieldset></div>
+  <div data-ui="QA_3"><label for="QA_3">What is your expected salary (USD per year)?</label><input id="QA_3" name="QA_3" type="number"></div>
+  <div data-ui="gdpr"><label><input type="checkbox" name="gdpr" value="1"> I agree to the processing of my personal data in relation to this application (privacy policy).</label></div>
+  <div data-ui="marketing"><label><input type="checkbox" name="marketing" value="1"> Send me job alerts and newsletters from Workable.</label></div>
+  <div class="field application-question ashby-application-form-field-entry" data-ui="QA_99"><label for="q_unknown">What is your favorite database engine? *</label><input id="q_unknown" name="q_unknown" type="text" required></div>
+  <button type="submit" data-ui="apply-button">Submit application</button>
+</form></body></html>

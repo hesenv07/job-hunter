@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Senior Engineer @ Acme (fixture, Ashby)</title>
+<style>body{font-family:sans-serif;max-width:720px;margin:2rem auto}.ashby-application-form-field-entry{margin:1rem 0}label{display:block;font-weight:600}</style></head>
+<body>
+<h1>Senior Engineer</h1>
+<form class="ashby-application-form" method="post" action="/submit/ashby" enctype="multipart/form-data">
+  <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="_systemfield_name">Name <span>*</span></label><input id="_systemfield_name" name="_systemfield_name" type="text" required></div>
+  <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="_systemfield_email">Email <span>*</span></label><input id="_systemfield_email" name="_systemfield_email" type="email" required></div>
+  <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="_systemfield_resume">Resume <span>*</span></label><input id="_systemfield_resume" name="_systemfield_resume" type="file" accept=".pdf,.doc,.docx" required></div>
+  <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="f_phone">Phone number</label><input id="f_phone" name="f_phone" type="tel"></div>
+  <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="f_linkedin">LinkedIn <span>*</span></label><input id="f_linkedin" name="f_linkedin" type="text" required></div>
+  <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="f_why">Why do you want to work at Acme?</label><textarea id="f_why" name="f_why"></textarea></div>
+  <div class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title">Are you authorized to work in the United Kingdom? <span>*</span></label>
+    <div class="_yesno_x"><button type="button" class="yn">Yes</button><button type="button" class="yn">No</button></div>
+    <input type="hidden" name="f_uk_auth" id="f_uk_auth" value="">
+  </div>
+  <div class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title">Do you now or in the future require visa sponsorship? <span>*</span></label>
+    <div class="_yesno_y"><button type="button" class="yn">Yes</button><button type="button" class="yn">No</button></div>
+    <input type="hidden" name="f_sponsor" id="f_sponsor" value="">
+  </div>
+  <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="f_notice">Notice period</label><input id="f_notice" name="f_notice" type="text"></div>
+  
+  <button type="submit" class="ashby-application-form-submit-button">Submit Application</button>
+</form>
+<script>
+document.querySelectorAll('.yn').forEach(function(b){b.addEventListener('click',function(){
+  var hidden=b.parentElement.nextElementSibling; hidden.value=b.textContent.trim();
+  b.parentElement.querySelectorAll('.yn').forEach(function(x){x.style.fontWeight=x===b?'700':'400'});
+});});
+</script>
+</body></html>
