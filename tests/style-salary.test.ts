@@ -129,3 +129,27 @@ describe("part-time exclusion", () => {
     expect(ruleScore(job({ title: "Engineer (Part-time)" }), profile, DEFAULT_SETTINGS).eligible).toBe(true);
   });
 });
+
+describe("founder claim rules (writing_rules + forbidden_claims)", () => {
+  const rulesFacts = {
+    ...facts,
+    writing_rules: ["The only award you may mention is: 1st place, Example Hackathon 5.0 (2025)."],
+    forbidden_claims: ["hackathon[^.]*2026", "hackathon prizes", "two-time"],
+  } as ProfileFacts;
+  const liar = new FakeLlm((req) => {
+    const p = (req.schema as { properties?: Record<string, unknown> }).properties ?? {};
+    const text = "Dear Acme team,\n\nHere is what matches your needs. I build TypeScript services. I also won Example Hackathon prizes in 2025 and 2026. I am a two-time winner. In 2025 I won 1st place at Example Hackathon 5.0.\n\nJane Doe";
+    if (p.letter) return { letter: text.padEnd(300, " "), injectionSuspected: false };
+    return { subject: "Senior Engineer", body: "Hello Acme team, I build TypeScript services. I also won Example Hackathon prizes in 2025 and 2026. My CV is attached." };
+  });
+  const job = { title: "Senior Engineer", company: "Acme", description: "TypeScript" };
+  it("rules go into the prompt; forbidden claims and stiff phrases never reach the output", async () => {
+    const letter = await writeCoverLetter(liar, job, profile, "CV", rulesFacts);
+    expect(liar.calls[0].system).toMatch(/FOUNDER RULES[\s\S]*1st place, Example Hackathon 5\.0 \(2025\)/);
+    expect(letter).not.toMatch(/2026|prizes|two-time|Here is what matches/);
+    expect(letter).toMatch(/1st place at Example Hackathon 5\.0/);
+    const mail = await composeOutreach(liar, { profile, facts: rulesFacts, company: "Acme", job: { ...job, url: "https://acme.example/1" } } as never);
+    expect(mail.body).not.toMatch(/2026|prizes/);
+    expect(mail.body).toMatch(/CV is attached/);
+  });
+});

@@ -1,5 +1,5 @@
 import type { LlmClient } from "../llm/types.js";
-import { STYLE_RULES, humanize } from "../core/style.js";
+import { STYLE_RULES, humanize, factsRules, stripForbiddenClaims } from "../core/style.js";
 import { compactDescription } from "../match/compact.js";
 import { DATA_RULES, untrusted } from "../llm/untrusted.js";
 import type { CandidateProfile, ProfileFacts } from "../types.js";
@@ -167,9 +167,9 @@ export async function composeOutreach(llm: LlmClient, input: ComposeInput): Prom
     `Company: ${input.company.replace(/[\r\n]+/g, " ").slice(0, 100)}`,
     input.job ? `Role: ${input.job.title.replace(/[\r\n]+/g, " ").slice(0, 150)}\n${untrusted("job_description", compactDescription(input.job.description ?? "", 1200), 2000)}` : "No specific role: general introduction.",
   ].join("\n\n");
-  const g = await generate(llm, SYSTEM_INITIAL, prompt, input, MAX_WORDS);
+  const g = await generate(llm, SYSTEM_INITIAL + factsRules(input.facts), prompt, input, MAX_WORDS);
   const base = g ?? fallbackInitial(input);
-  return { subject: humanize(cleanSubject(base.subject)), body: assemble(humanize(base.body), input.facts), usedFallback: !g };
+  return { subject: humanize(stripForbiddenClaims(cleanSubject(base.subject), input.facts)), body: assemble(humanize(stripForbiddenClaims(base.body, input.facts)), input.facts), usedFallback: !g };
 }
 
 export interface FollowUpInput extends ComposeInput {
@@ -183,9 +183,9 @@ export async function composeFollowUp(llm: LlmClient, input: FollowUpInput): Pro
     input.job ? `Role: ${input.job.title.replace(/[\r\n]+/g, " ").slice(0, 150)}` : "No specific role.",
     `Earlier email subject: ${input.original.subject.slice(0, 120)}`,
   ].join("\n\n");
-  const g = await generate(llm, SYSTEM_FOLLOWUP, prompt, input, MAX_FOLLOWUP_WORDS);
+  const g = await generate(llm, SYSTEM_FOLLOWUP + factsRules(input.facts), prompt, input, MAX_FOLLOWUP_WORDS);
   const fallbackBody = `Hello ${input.company} team,\n\nJust a brief follow-up on my earlier email${input.job ? ` about the ${input.job.title} role` : ""}. I'm still interested and happy to share anything else that helps.`;
   const body = g?.body ?? fallbackBody;
   const orig = input.original.subject.replace(/^(re:\s*)+/i, "");
-  return { subject: humanize(cleanSubject(`Re: ${orig}`)), body: assemble(humanize(body), input.facts), usedFallback: !g };
+  return { subject: humanize(cleanSubject(`Re: ${orig}`)), body: assemble(humanize(stripForbiddenClaims(body, input.facts)), input.facts), usedFallback: !g };
 }

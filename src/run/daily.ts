@@ -299,7 +299,7 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     if (blocked) { db.prepare("UPDATE jobs SET status = 'skipped' WHERE id = ?").run(r.id); audit(db, "apply.skip", { runId, target: `${r.company} — ${r.title}`, detail: { reason: blocked } }); continue; }
     planned++;
     // one letter per company + role + CV version (reused across reposts/sources)
-    const letterKey = `letter:${r.company_norm}|${r.role_norm}|${cv.versionId}`;
+    const letterKey = `letter:${r.company_norm}|${r.role_norm}|${cv.versionId}|${sha(JSON.stringify([facts.writing_rules ?? [], facts.forbidden_claims ?? []]))}`; // rules change => new letter
     let letter = cacheGet<string>(db, letterKey);
     if (!letter) {
       try { letter = await writeCoverLetter(llm, r, profile, cv.text, facts); }

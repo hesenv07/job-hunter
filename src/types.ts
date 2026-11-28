@@ -122,6 +122,10 @@ export interface EducationFact { degree?: string; field?: string; school?: strin
  * as missing by the answer engine and blocks loading (see factsTodos in config/facts.ts).
  */
 export interface ProfileFacts {
+  /** Extra founder rules for generated text (added to every writing prompt), e.g. which achievements may be claimed and how. */
+  writing_rules?: string[];
+  /** Regexes (case-insensitive) for claims that must never appear in generated text; matching sentences are removed. */
+  forbidden_claims?: string[];
   full_name: string;
   first_name?: string;
   last_name?: string;

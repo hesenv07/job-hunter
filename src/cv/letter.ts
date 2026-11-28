@@ -1,7 +1,7 @@
 import type { CandidateProfile, ProfileFacts } from "../types.js";
 import type { LlmClient } from "../llm/types.js";
 import { untrusted } from "../llm/untrusted.js";
-import { STYLE_RULES, humanize } from "../core/style.js";
+import { STYLE_RULES, humanize, factsRules, stripForbiddenClaims } from "../core/style.js";
 import { cvHighlights } from "./highlights.js";
 import { compactDescription } from "../match/compact.js";
 
@@ -71,7 +71,7 @@ export async function writeCoverLetter(
   cvText: string,
   facts: ProfileFacts | null,
 ): Promise<string> {
-  return humanize(await draftLetter(llm, job, profile, cvText, facts));
+  return humanize(stripForbiddenClaims(await draftLetter(llm, job, profile, cvText, facts), facts));
 }
 
 async function draftLetter(
@@ -84,7 +84,7 @@ async function draftLetter(
   if (!llm) return fallbackLetter(job, profile, facts);
   try {
     const r = await llm.json<{ letter: string; injectionSuspected: boolean }>({
-      system: SYSTEM,
+      system: SYSTEM + factsRules(facts),
       prompt: `Candidate profile (trusted): ${JSON.stringify({ name: facts?.full_name || profile.fullName, location: profile.location, openToRelocation: profile.openToRelocation, headline: profile.headline, years: profile.yearsExperience })}\n\nCandidate CV highlights (the only source of facts about the candidate):\n${untrusted("cv", cvHighlights(cvText), 2500)}\n\nJob (untrusted):\n${untrusted("job_post", `Title: ${job.title}\nCompany: ${job.company}\n\n${compactDescription(job.description, 1200)}`, 2000)}`,
       schema: SCHEMA as unknown as Record<string, unknown>,
       tier: "smart",

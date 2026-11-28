@@ -34,6 +34,8 @@ const TELLS: [RegExp, string][] = [
   [/\besteemed\b/gi, ""],
   [/\btapestry of\b/gi, "mix of"],
   [/\bgame[- ]changer\b/gi, "big step"],
+  [/(^|\n|[.!?]\s+)Here(?: is|'s) (?:what|how) (?:matches|fits|aligns with) your (?:needs|requirements)[.:]\s*/gi, "$1"],
+  [/(^|\n|[.!?]\s+)Here(?: is|'s) (?:why|how) I(?:'m| am) a (?:good|strong|great) fit[.:]\s*/gi, "$1"],
 ];
 
 export const AI_TELL_WORDS = /\b(excited to|thrilled|delve|leverag\w*|furthermore|moreover|passionate about|esteemed|tapestry|synergy|cutting-edge|game-changer|spearheaded|proven track record)\b/i;
@@ -58,6 +60,23 @@ export function humanize(text: string): string {
   // capitalise sentence starts that a replacement may have lower-cased / emptied
   s = s.replace(/(^|[.!?]\s+)([a-z])(?=[a-z']*\s)/g, (_m, p: string, c: string) => p + c.toUpperCase());
   return s.replace(/[ \t]{2,}/g, " ").replace(/ +([,.])/g, "$1").trim();
+}
+
+/** Founder writing rules from profile-facts.yaml, appended to writing prompts. */
+export function factsRules(facts: { writing_rules?: string[] } | null | undefined): string {
+  const r = (facts?.writing_rules ?? []).filter(Boolean).slice(0, 20);
+  return r.length ? `\nFOUNDER RULES (must follow):\n${r.map((x) => `- ${x}`).join("\n")}` : "";
+}
+
+/** Removes every sentence that matches a forbidden claim (hard guarantee, independent of the model). */
+export function stripForbiddenClaims(text: string, facts: { forbidden_claims?: string[] } | null | undefined): string {
+  const res = (facts?.forbidden_claims ?? []).map((p) => { try { return new RegExp(p, "i"); } catch { return null; } }).filter(Boolean) as RegExp[];
+  if (!res.length) return text;
+  return text
+    .split("\n")
+    .map((line) => line.split(/(?<=[.!?])\s+/).filter((sent) => !res.some((re) => re.test(sent))).join(" "))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n");
 }
 
 /** Remaining tells after humanize (for tests / regeneration decisions). */

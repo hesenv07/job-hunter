@@ -7,6 +7,8 @@ import { paths } from "./paths.js";
 const numOrStr = z.union([z.number(), z.string()]).optional();
 
 const FactsSchema = z.object({
+  writing_rules: z.array(z.string().max(500)).max(20).optional(),
+  forbidden_claims: z.array(z.string().max(300)).max(30).optional(),
   full_name: z.string().min(1),
   first_name: z.string().optional(),
   last_name: z.string().optional(),
