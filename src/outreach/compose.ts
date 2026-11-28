@@ -85,7 +85,15 @@ const cleanSubject = (s: string) => s.replace(/[\r\n]+/g, " ").replace(/\s+/g, "
 
 /** Opt-out line + signature are ALWAYS appended by code, never by the LLM. */
 export function assemble(body: string, facts: ProfileFacts): string {
-  return `${body}\n\n${OPT_OUT_LINE}\n\n${signature(facts)}`;
+  // the model sometimes signs off itself: drop trailing sign-off / name lines (code adds the signature)
+  const name = (facts.full_name ?? "").trim().toLowerCase();
+  const lines = body.trimEnd().split("\n");
+  while (lines.length > 1) {
+    const last = lines[lines.length - 1].trim().toLowerCase().replace(/[,.!]+$/, "");
+    if (last === "" || last === name || /^(best( regards)?|kind regards|regards|thanks|thank you|cheers|sincerely)$/.test(last)) lines.pop();
+    else break;
+  }
+  return `${lines.join("\n")}\n\n${OPT_OUT_LINE}\n\n${signature(facts)}`;
 }
 
 function fallbackInitial(input: ComposeInput): { subject: string; body: string } {

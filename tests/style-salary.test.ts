@@ -153,3 +153,12 @@ describe("founder claim rules (writing_rules + forbidden_claims)", () => {
     expect(mail.body).toMatch(/CV is attached/);
   });
 });
+
+describe("cold email signature", () => {
+  it("drops a model-written sign-off so the name appears once", async () => {
+    const { assemble } = await import("../src/outreach/compose.js");
+    const out = assemble("Hello team,\n\nMy CV is attached.\n\nBest regards,\nJane Doe", facts);
+    expect(out.match(/Jane Doe/g)).toHaveLength(1);
+    expect(out.match(/Best regards/g)?.length ?? 0).toBeLessThanOrEqual(1);
+  });
+});
