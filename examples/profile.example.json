@@ -1,0 +1,19 @@
+{
+  "fullName": "Example Candidate",
+  "headline": "Senior Full-Stack Engineer (TypeScript, React, Node.js)",
+  "titles": ["Senior Software Engineer", "Full-Stack Developer", "Frontend Developer"],
+  "targetRoles": ["Senior Full-Stack Engineer", "Senior Frontend Engineer", "Senior Backend Engineer", "Software Engineer"],
+  "seniority": "senior",
+  "yearsExperience": 7,
+  "skills": ["typescript", "javascript", "react", "next.js", "node.js", "postgresql", "graphql", "docker", "aws", "redis", "rest", "microservices", "jest", "ci/cd", "html", "css", "tailwind", "python"],
+  "primarySkills": ["typescript", "react", "node.js", "postgresql", "next.js", "aws"],
+  "languages": [{ "language": "English", "level": "C1" }, { "language": "Russian", "level": "C1" }, { "language": "Turkish", "level": "B2" }],
+  "location": "Baku, Azerbaijan",
+  "citizenship": ["Azerbaijan"],
+  "workAuthorization": ["Azerbaijan"],
+  "needsVisaSponsorship": true,
+  "openToRelocation": true,
+  "openToRemote": true,
+  "education": ["BSc Computer Science"],
+  "summary": "Fictional example profile used for read-only dry runs and tests. Not a real person."
+}

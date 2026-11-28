@@ -15,7 +15,7 @@ data/
 *.log
 logs/
 screenshots/
-cv/
+/cv/
 *.pdf
 *.docx
 *.doc

@@ -43,7 +43,19 @@ export function parseFacts(text: string): ProfileFacts {
   return f;
 }
 
+/** True while the file still holds the template's fake values (never apply with those). */
+export function isPlaceholder(f: ProfileFacts): boolean {
+  return /@example\.(com|org)$/i.test(f.email) || /^jane doe$/i.test(f.full_name.trim());
+}
+
 export function loadFacts(): ProfileFacts | null {
   if (!existsSync(paths.facts)) return null;
-  return parseFacts(readFileSync(paths.facts, "utf8"));
+  const f = parseFacts(readFileSync(paths.facts, "utf8"));
+  if (isPlaceholder(f)) throw new Error("profile-facts.yaml still contains the example values — fill in your real details");
+  return f;
+}
+
+/** Like loadFacts but never throws (runs continue without facts => no applying/emailing). */
+export function tryLoadFacts(): { facts: ProfileFacts | null; error: string | null } {
+  try { return { facts: loadFacts(), error: null }; } catch (e) { return { facts: null, error: (e as Error).message }; }
 }

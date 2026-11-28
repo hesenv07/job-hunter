@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.jobhunter.daily</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE__</string>
+    <string>__APP__/dist/src/cli.js</string>
+    <string>run</string>
+    <string>--if-due</string>
+  </array>
+  <!-- 09:30 daily. If the Mac sleeps through it, launchd fires on wake. -->
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>__HOUR__</integer><key>Minute</key><integer>__MINUTE__</integer></dict>
+  <!-- Catch-up: at login/load and hourly; --if-due exits immediately unless today's run is missing. -->
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>3600</integer>
+  <key>WorkingDirectory</key><string>__APP__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>__PATH__</string>
+    <key>JOB_HUNTER_DATA</key><string>__DATA__</string>
+  </dict>
+  <key>StandardOutPath</key><string>__DATA__/logs/launchd-daily.log</string>
+  <key>StandardErrorPath</key><string>__DATA__/logs/launchd-daily.log</string>
+  <key>ProcessType</key><string>Background</string>
+  <key>LowPriorityIO</key><true/>
+</dict>
+</plist>
