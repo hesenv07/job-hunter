@@ -5,6 +5,7 @@
 export const STYLE_RULES = `STYLE (mandatory):
 - Never use the em dash (—) or en dash (–). Use a comma, period, colon or plain hyphen instead.
 - Write like a busy engineer, not a marketer: short sentences, concrete facts, no hype.
+- Never point out what the candidate lacks (missing years, domains or tools). Focus only on real matches.
 - Do not use these phrases/words: "I am excited to", "I'm excited to", "thrilled", "delve", "leverage", "Furthermore", "Moreover", "In today's fast-paced", "passionate about", "I am writing to express my interest", "esteemed", "tapestry", "synergy", "cutting-edge", "game-changer", "seamless", "robust" (as filler), "spearheaded", "proven track record".`;
 
 /** Replacements for common AI tells. Order matters (longest first). */

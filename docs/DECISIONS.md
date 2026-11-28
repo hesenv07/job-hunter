@@ -110,3 +110,37 @@ A read-only security review found these issues. They were fixed before the first
 - **Cover-letter links** are checked by exact host and path.
 
 Accepted risk: the dashboard has no per-install token. Any local process running as the same user can call it, but such a process can read the data dir directly anyway.
+
+## 14. Token budget (2026-11-29)
+- **Rules first, LLM last.** Dedupe and eligibility run on everything, with no LLM:
+  - country, home-country exclusion, part-time, salary floor, clearance, language
+  - plus the rule score
+- **Only the top `llmJobsPerDay` (25) jobs reach the LLM.** These are new jobs that passed the rules. They are batched 10 per Haiku call:
+  - descriptions are compacted to requirements and responsibilities, at most 1,200 chars
+  - the candidate is sent as a ≤300-token summary
+  - output is tiny JSON
+  - extended thinking is off (`MAX_THINKING_TOKENS=0`)
+- **Caches keyed by content hash:**
+  - job scores (same posting text never re-scored)
+  - profile (CV + notes hash)
+  - full CV review (CV + notes hash, refreshed at most every `cvReviewEveryDays`)
+  - cover letters (company + role + CV version)
+  - company careers email (30 days)
+- **Models:**
+  - `fast` = haiku: scoring, reply classification, form mapping
+  - `smart` = sonnet: letters, emails, CV review. A small thinking budget (2,048 tokens).
+  - Opus is rejected in settings and in the client.
+- **Writing prompts get CV highlights** (~1,800 chars, deterministic) instead of the full CV.
+- **Replies are classified by rules first.** The LLM sees only ambiguous mail (subject + 1,500 chars).
+- **Hard cap: `llmDailyTokenBudget` (150k).** It counts input + output + cache writes + 10% of cache reads.
+  - Every call is recorded in `llm_usage` from `claude -p` JSON usage (char/4 estimate when missing).
+  - After the cap, the run continues rules-only: template letters, no LLM scoring.
+  - Today's tokens and the per-stage breakdown are shown in the dashboard and as one line in the daily summary.
+
+Measured on a real day (founder CV, 5,292 fetched, 308 passed rules):
+
+| Stage | Calls | Tokens per call |
+|---|---|---|
+| Scoring (Haiku, batches of 10) | 3 | ~5.0k |
+| Cover letter (Sonnet) | per letter | ~3.2k |
+| Cold email (Sonnet) | per email | ~3.0k |

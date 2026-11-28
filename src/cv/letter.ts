@@ -2,6 +2,8 @@ import type { CandidateProfile, ProfileFacts } from "../types.js";
 import type { LlmClient } from "../llm/types.js";
 import { untrusted } from "../llm/untrusted.js";
 import { STYLE_RULES, humanize } from "../core/style.js";
+import { cvHighlights } from "./highlights.js";
+import { compactDescription } from "../match/compact.js";
 
 const SCHEMA = {
   type: "object",
@@ -83,7 +85,7 @@ async function draftLetter(
   try {
     const r = await llm.json<{ letter: string; injectionSuspected: boolean }>({
       system: SYSTEM,
-      prompt: `Candidate profile (trusted): ${JSON.stringify({ name: facts?.full_name || profile.fullName, location: profile.location, openToRelocation: profile.openToRelocation, headline: profile.headline, years: profile.yearsExperience })}\n\nCandidate CV (the only source of facts about the candidate):\n${untrusted("cv", cvText, 20000)}\n\nJob (untrusted):\n${untrusted("job_post", `Title: ${job.title}\nCompany: ${job.company}\n\n${job.description}`, 8000)}`,
+      prompt: `Candidate profile (trusted): ${JSON.stringify({ name: facts?.full_name || profile.fullName, location: profile.location, openToRelocation: profile.openToRelocation, headline: profile.headline, years: profile.yearsExperience })}\n\nCandidate CV highlights (the only source of facts about the candidate):\n${untrusted("cv", cvHighlights(cvText), 2500)}\n\nJob (untrusted):\n${untrusted("job_post", `Title: ${job.title}\nCompany: ${job.company}\n\n${compactDescription(job.description, 1200)}`, 2000)}`,
       schema: SCHEMA as unknown as Record<string, unknown>,
       tier: "smart",
       stage: "letter",

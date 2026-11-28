@@ -133,3 +133,10 @@ describe("model tiering", () => {
     expect(profileSummary(example as never).length).toBeLessThanOrEqual(1300);
   });
 });
+
+describe("thinking budget", () => {
+  it("disables extended thinking for the fast tier (set in the child env)", async () => {
+    const src = (await import("node:fs")).readFileSync(new URL("../src/llm/claudeCli.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/MAX_THINKING_TOKENS = req\.tier === "smart" \? "2048" : "0"/);
+  });
+});

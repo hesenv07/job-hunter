@@ -86,6 +86,8 @@ export class ClaudeCliClient implements LlmClient {
     const env = { ...process.env };
     delete env.ANTHROPIC_API_KEY;
     delete env.ANTHROPIC_AUTH_TOKEN;
+    // Token budget: no extended thinking for bulk/classification work; a small budget for writing.
+    env.MAX_THINKING_TOKENS = req.tier === "smart" ? "2048" : "0";
     env.PATH = `${env.PATH ?? ""}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`;
     return new Promise<T>((resolve, reject) => {
       const child = spawn(findClaude(), args, { env, cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"] });

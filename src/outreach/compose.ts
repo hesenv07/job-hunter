@@ -1,5 +1,6 @@
 import type { LlmClient } from "../llm/types.js";
 import { STYLE_RULES, humanize } from "../core/style.js";
+import { compactDescription } from "../match/compact.js";
 import { DATA_RULES, untrusted } from "../llm/untrusted.js";
 import type { CandidateProfile, ProfileFacts } from "../types.js";
 
@@ -164,7 +165,7 @@ export async function composeOutreach(llm: LlmClient, input: ComposeInput): Prom
   const prompt = [
     `Candidate (trusted facts):\n${candidateBlock(input)}`,
     `Company: ${input.company.replace(/[\r\n]+/g, " ").slice(0, 100)}`,
-    input.job ? `Role: ${input.job.title.replace(/[\r\n]+/g, " ").slice(0, 150)}\n${untrusted("job_description", input.job.description ?? "", 5000)}` : "No specific role: general introduction.",
+    input.job ? `Role: ${input.job.title.replace(/[\r\n]+/g, " ").slice(0, 150)}\n${untrusted("job_description", compactDescription(input.job.description ?? "", 1200), 2000)}` : "No specific role: general introduction.",
   ].join("\n\n");
   const g = await generate(llm, SYSTEM_INITIAL, prompt, input, MAX_WORDS);
   const base = g ?? fallbackInitial(input);
