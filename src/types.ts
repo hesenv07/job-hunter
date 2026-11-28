@@ -81,6 +81,8 @@ export interface Settings {
   scoreThreshold: number;       // default 70
   /** Salary floor: exclude jobs whose stated max pay is below this (USD/month). 0 = off. Unknown salary is allowed. */
   minMonthlyUsd: number;        // default 1500
+  /** Skip part-time roles (title/location/tags or an explicit 'this is a part-time position'). */
+  excludePartTime: boolean;
   caps: {
     applicationsPerDay: number; // 25
     emailsPerDay: number;       // 12
@@ -139,6 +141,8 @@ export interface ProfileFacts {
   /** Where you would relocate to (countries/regions). Empty/omitted = anywhere when willing_to_relocate. */
   relocation_regions?: string[];
   relocation_assistance_needed?: boolean;
+  /** Free-text answer for "relocation assistance?" fields, e.g. "Would appreciate it, but not required". */
+  relocation_assistance_note?: string;
   remote_ok?: boolean;
   /** e.g. "UTC+4, overlaps 09:00-17:00 CET". */
   remote_timezone_overlap?: string;
@@ -160,6 +164,7 @@ export interface ProfileFacts {
   /** Highest first. */
   education?: Array<string | EducationFact>;
   pronouns?: string;
+  /** Free text, or "auto": "Company careers page" for ATS-board postings, else "Job board". */
   how_did_you_hear?: string;
   /** Who referred you (name), or null when nobody did. */
   referral?: string | null;
@@ -169,6 +174,17 @@ export interface ProfileFacts {
   background_check_ok?: boolean;
   /** e.g. "none". */
   security_clearance?: string;
+  /** Salary answer strategy by job type; see apply/marketSalary.ts for the onsite table. */
+  salary_strategy?: {
+    /** Free text for remote jobs, e.g. "USD 3,500 to 4,500 per month". */
+    remote_text?: string;
+    remote_monthly_usd?: number;
+    remote_annual_usd?: number;
+    /** Onsite / relocation without a posted range: market average x this (default 1.5). */
+    onsite_multiplier?: number;
+    /** ...but never below this many USD per year (default 54000), converted to local currency. */
+    onsite_floor_usd_year?: number;
+  };
   /** Maximum travel you accept, percent of time (0 = none). */
   travel_max_percent?: number;
   /** Extra Q&A the founder approves: lowercased question fragment -> answer. */
@@ -183,7 +199,9 @@ export interface ProfileFacts {
     /** Always treated as false: marketing opt-ins are never ticked. */
     marketing?: boolean;
     /** Always "founder": arbitration / waivers are never accepted automatically. */
-    arbitration?: string;
+    arbitration?: "founder" | "accept";
+    /** "accept" ticks "I acknowledge / agree to the terms (of service/use)" boxes. Default founder. */
+    terms_acknowledgement?: "founder" | "accept";
     /** "yes" lets "I certify the information is accurate" boxes be ticked; otherwise founder decides. */
     certify_truthful?: "founder" | "yes";
   };

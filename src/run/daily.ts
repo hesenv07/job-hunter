@@ -243,7 +243,10 @@ async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: 
 }
 
 export function jobForApply(r: JobRowDb) {
-  return { id: r.id, title: r.title, company: r.company, url: r.url, applyUrl: r.apply_url, ats: r.ats as JobPosting["ats"], atsCompany: r.ats_company, description: r.description };
+  return {
+    id: r.id, title: r.title, company: r.company, url: r.url, applyUrl: r.apply_url, ats: r.ats as JobPosting["ats"], atsCompany: r.ats_company, description: r.description,
+    location: r.location, remote: r.remote === null ? null : !!r.remote, salaryMin: r.salary_min, salaryMax: r.salary_max, salaryCurrency: r.salary_currency, source: r.source,
+  };
 }
 
 async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts: ProfileFacts | null, cv: CvState | null, llm: LlmClient | null, runId: number, dryRun: boolean, stats: RunStats) {

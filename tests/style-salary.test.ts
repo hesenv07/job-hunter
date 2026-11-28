@@ -113,3 +113,19 @@ describe("founder rules: excluded home country, original CV file", () => {
     expect(ruleScore(job({ location: "Phoenix, AZ", remote: false, description: "Visa sponsorship is available. TypeScript" }), profile, s).reasons.join()).not.toMatch(/excluded country/);
   });
 });
+
+describe("part-time exclusion", () => {
+  const job = (o: Partial<JobPosting>): JobPosting => ({
+    source: "remotive", sourceId: "1", title: "Senior Full-Stack Engineer", company: "Acme", location: "Remote - Worldwide", remote: true, relocation: null,
+    description: "TypeScript, React, Node.js. Work from anywhere in the world.", url: "https://x.example", applyUrl: null, ats: null, atsCompany: null,
+    salaryMin: null, salaryMax: null, salaryCurrency: null, tags: [], postedAt: null, ...o,
+  });
+  const s = { ...DEFAULT_SETTINGS, excludePartTime: true };
+  it("skips part-time roles when enabled, keeps full-time ones mentioning part-time perks", () => {
+    expect(ruleScore(job({ title: "Senior Frontend Engineer (Part-time)" }), profile, s).eligible).toBe(false);
+    expect(ruleScore(job({ tags: ["part-time"] }), profile, s).eligible).toBe(false);
+    expect(ruleScore(job({ description: "This is a part-time position. TypeScript React" }), profile, s).eligible).toBe(false);
+    expect(ruleScore(job({ description: "Full-time role; we also offer part-time options for parents. Work from anywhere in the world." }), profile, s).eligible).toBe(true);
+    expect(ruleScore(job({ title: "Engineer (Part-time)" }), profile, DEFAULT_SETTINGS).eligible).toBe(true);
+  });
+});

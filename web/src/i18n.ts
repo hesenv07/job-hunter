@@ -241,6 +241,7 @@ export const az = {
   s_scoreThreshold: "Score həddi",
   s_scoreThreshold_help: "Bu balın altındakı işlərə müraciət edilmir.",
   s_minMonthlyUsd: "Minimum maaş (USD/ay)",
+  s_excludePartTime: "Part-time işləri çıxar",
   s_minMonthlyUsd_help: "Elanda yazılan maksimum maaş bundan azdırsa iş çıxarılır. Saatlıq ×160, günlük ×21. Maaş yazılmayıbsa iş qalır. 0 = söndür.",
   s_caps: "Limitlər",
   cap_applicationsPerDay: "Gündə müraciət",

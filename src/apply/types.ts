@@ -10,6 +10,14 @@ export interface ApplyJob {
   ats: AtsKind | null;
   atsCompany: string | null;
   description: string;
+  /** Optional job facts used by the salary strategy and how-did-you-hear answers. Annual figures as stored on jobs. */
+  location?: string;
+  remote?: boolean | null;
+  salaryMin?: number | null;
+  salaryMax?: number | null;
+  salaryCurrency?: string | null;
+  /** Source id of the posting (greenhouse, lever, remotive, hn, ...). */
+  source?: string;
 }
 
 export interface ApplyInput {

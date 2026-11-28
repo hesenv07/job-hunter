@@ -189,6 +189,12 @@ export function locationFit(job: JobPosting, profile: CandidateProfile, settings
   return { points: 0, eligible: false, reasons };
 }
 
+export function isPartTime(job: Pick<JobPosting, "title" | "location" | "tags" | "description">): boolean {
+  const head = `${job.title} | ${job.location} | ${(job.tags ?? []).join(" ")}`;
+  if (/\bpart[- ]?time\b|\bteilzeit\b|\bwerkstudent/i.test(head) && !/\bfull[- ]?time\b/i.test(job.title)) return true;
+  return /\bthis is a part[- ]?time (position|role|job)\b|\b(employment type|job type)\s*:?\s*part[- ]?time\b/i.test(job.description ?? "");
+}
+
 const LANG_REQ = /\b(fluent|native|business[- ]level|proficient|professional)\s+(german|french|dutch|spanish|italian|portuguese|polish|swedish|danish|norwegian|finnish|japanese|korean|chinese|mandarin|hebrew|czech|hungarian|turkish|russian|arabic)\b|\b(german|french|dutch|spanish|italian|portuguese|polish|swedish|danish|norwegian|finnish|japanese|korean|mandarin|czech|turkish|russian|arabic)\s+(is\s+)?(required|mandatory|a must|c1|c2|b2)\b/i;
 
 /** Deterministic score 0-100. Cheap; runs on every job. */
@@ -220,6 +226,7 @@ export function ruleScore(job: JobPosting, profile: CandidateProfile, settings: 
 
   const lf = locationFit(job, profile, settings);
   reasons.push(...lf.reasons);
+  if (settings.excludePartTime && isPartTime(job)) { lf.eligible = false; reasons.unshift("part-time role (excluded)"); }
   const floor = belowSalaryFloor(job, settings.minMonthlyUsd ?? 0);
   if (floor.below) { lf.eligible = false; reasons.unshift(`salary below floor (~$${floor.monthlyUsd}/mo < $${settings.minMonthlyUsd})`); }
 

@@ -64,7 +64,8 @@ requires_sponsorship: true       # general answer to "will you require sponsorsh
 # ---- Relocation & remote ------------------------------------------------------------
 willing_to_relocate: true
 relocation_regions: [Germany, Netherlands]   # where you would move; empty/omitted = anywhere
-relocation_assistance_needed: true           # "Do you need relocation assistance?"
+relocation_assistance_needed: true           # "Do you need relocation assistance?" (yes/no questions)
+relocation_assistance_note: "Would appreciate it, but not required"   # used for free-text relocation-assistance fields
 remote_ok: true                  # comfortable working fully remotely
 remote_timezone_overlap: "UTC+4, overlaps 09:00-17:00 CET"
 
@@ -81,7 +82,22 @@ salary_expectations:
   uk_annual_gbp: 75000
   us_annual_usd: 110000
   other: "Open to discuss, depends on the package"
-employment_types: [full-time, contract, B2B]
+employment_types: [full-time, contract, B2B]   # "looking for part-time?" answers No when part-time is not listed
+
+# Salary strategy, used when a question has job context (see src/apply/marketSalary.ts):
+#  - remote job (or the question says "remote"): text fields get remote_text; numeric monthly
+#    boxes get remote_monthly_usd; numeric annual boxes get remote_annual_usd (converted when
+#    the question names EUR/GBP).
+#  - onsite / relocation job: the posting's upper bound when it lists a range (never above it),
+#    otherwise the country's market average x onsite_multiplier, but never below
+#    onsite_floor_usd_year (converted to local currency).
+# Without job context the salary_expectations above are used. No en/em dashes in answers.
+salary_strategy:
+  remote_text: "USD 3,500 to 4,500 per month"
+  remote_monthly_usd: 4000
+  remote_annual_usd: 48000
+  onsite_multiplier: 1.5
+  onsite_floor_usd_year: 54000
 
 # ---- Languages & education ------------------------------------------------------------------
 # Either plain names or {language, level}. Levels answer "What is your German level?".
@@ -96,7 +112,8 @@ education:
 
 # ---- Other ---------------------------------------------------------------------------------------
 pronouns: she/her                # optional
-how_did_you_hear: LinkedIn       # answer for "How did you hear about us?" (falls back to the option "Other")
+how_did_you_hear: auto           # "auto" = "Company careers page" for ATS-board postings, else "Job board"; or write fixed text, e.g. LinkedIn
+                                 # (selects pick the closest option, then "Other")
 referral: null                   # name of the person who referred you, or null when nobody did
 
 # ---- Extra approved answers --------------------------------------------------------------------------
@@ -119,5 +136,7 @@ eeo:                             # optional per-question overrides; omitted ones
 consent_policy:
   privacy_data_processing: true  # tick privacy / data-processing-for-this-application boxes
   marketing: false               # informational: marketing opt-ins are NEVER ticked
-  arbitration: founder           # informational: arbitration / waivers are always left to you
+  arbitration: founder           # founder = you decide; accept = tick arbitration / class-action waiver boxes
+  terms_acknowledgement: founder # founder = you decide; accept = tick "I agree to the terms (of service/use)" boxes
+  # Never automated whatever you set: fees/payments, non-compete, non-solicit, NDAs, indemnities, creating accounts.
   certify_truthful: founder      # "yes" lets "I certify the information is accurate" boxes be ticked; "founder" = you decide

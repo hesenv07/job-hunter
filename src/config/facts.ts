@@ -19,6 +19,11 @@ const FactsSchema = z.object({
   skill_years: z.record(z.string(), z.number()).optional(),
   relocation_regions: z.array(z.string()).optional(),
   relocation_assistance_needed: z.boolean().optional(),
+  relocation_assistance_note: z.string().optional(),
+  salary_strategy: z.object({
+    remote_text: z.string(), remote_monthly_usd: z.number(), remote_annual_usd: z.number(),
+    onsite_multiplier: z.number().positive(), onsite_floor_usd_year: z.number().positive(),
+  }).partial().optional(),
   remote_timezone_overlap: z.string().optional(),
   salary_expectations: z.object({
     remote_monthly_usd: numOrStr, eu_annual_eur: numOrStr, uk_annual_gbp: numOrStr, us_annual_usd: numOrStr,
@@ -38,7 +43,7 @@ const FactsSchema = z.object({
   travel_max_percent: z.number().optional(),
   consent_policy: z.object({
     privacy_data_processing: z.boolean().optional(), marketing: z.boolean().optional(),
-    arbitration: z.string().optional(), certify_truthful: z.enum(["founder", "yes"]).optional(),
+    arbitration: z.enum(["founder", "accept"]).optional(), terms_acknowledgement: z.enum(["founder", "accept"]).optional(), certify_truthful: z.enum(["founder", "yes"]).optional(),
   }).partial().optional(),
   linkedin: z.string().optional(),
   github: z.string().optional(),

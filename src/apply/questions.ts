@@ -1,5 +1,6 @@
 import type { EducationFact, LanguageFact, ProfileFacts } from "../types.js";
 import { stripTodos } from "../config/facts.js";
+import { convert, noDashes, onsiteEstimate } from "./marketSalary.js";
 import type { LlmClient } from "../llm/types.js";
 import { DATA_RULES, untrusted } from "../llm/untrusted.js";
 import { log } from "../core/log.js";
@@ -38,6 +39,13 @@ export interface AnswerContext {
   llm?: LlmClient;
   /** The company being applied to (for "have you worked at <Company> before"). */
   company?: string;
+  /** The job being applied to (salary strategy, how-did-you-hear). */
+  job?: AnswerJob;
+}
+
+export interface AnswerJob {
+  title?: string; location?: string; remote?: boolean | null;
+  salaryMin?: number | null; salaryMax?: number | null; salaryCurrency?: string | null; source?: string;
 }
 
 export interface Resolved { answer: Answer | null; source: "answers" | "rule" | "llm" | "none"; factKey?: string }
@@ -186,13 +194,17 @@ const MARKETING = /market|newsletter|subscribe|promotion|special offers?|\bsms\b
 const DATA_CONSENT = /privacy|data (processing|protection|privacy)|personal (data|information)|gdpr|process(ing)? (of )?my (personal )?(data|information)|recruitment (process|purposes)/;
 // Anything else that smells like a commitment is left to the founder (unless facts.answers says so).
 const RISKY_COMMIT = /\bterms\b|arbitrat|certif|background|non[- ]?compete|\bcosts?\b|\bfees?\b|\bagree(s|ment)?\b|acknowledge|\bunderstand|truthful|accurate/;
-const LEGAL_TERMS = /arbitrat|waive|waiver|class action|binding agreement|terms of (service|use)|non[- ]?compete|non[- ]?disclosure|\bnda\b|non[- ]?solicit|indemnif|liabilit|\bfee\b|\bfees\b|payment|pay (a|the|for)|purchase|subscription|contract(ual)? terms|employment agreement/;
+// Never automated, whatever the policy: money, restrictive covenants, NDAs, indemnities, accounts/passwords.
+const LEGAL_HARD = /non[- ]?compete|non[- ]?disclosure|\bnda\b|non[- ]?solicit|indemnif|liabilit|\bfee\b|\bfees\b|payment|pay (a|the|for)|purchase|subscription|contract(ual)? terms|employment agreement|create (an? )?(account|password)|\bpassword\b/;
+// Founder-approvable via consent_policy (default: founder decides).
+const ARBITRATION = /arbitrat|\bwaive|waiver|class action|jury|binding agreement/;
+const TERMS_ACK = /terms of (service|use)|terms and conditions|\bthe terms\b|\bterms\b/;
 const COVER_RE = /^why\b|(made|makes) you (want|curious|interested|apply)|want to (work|join) (at|with|us)|cover letter|why (do you|would you|are you|us\b|this|our|work|join)|motivation|motivated|additional information|anything else|tell us (more )?about (yourself|you)|introduce yourself|message (to|for) (the )?(hiring|team|recruiter)|what (interests|excites|attracts) you|a bit about yourself|\babout you\b|\bnotes?\b|comments?\b|why.*(interested|apply)/;
 const EEO_RE = /\b(gender|sex)\b|\brace\b|ethnic|hispanic|latino|veteran|military|disabilit|sexual orientation|transgender|lgbt|protected (class|veteran)|demographic|self identif|\bsexuality\b/;
 const AUTH_PHRASE = /authori[sz]ed|authori[sz]ation|eligible to work|legally (able|entitled|permitted|allowed|work)|right to work|work permit|permission to work|allowed to work|legal right/;
 const WITHOUT_SPONSOR = /without (the need for |requiring |needing |any )?(visa )?sponsor|no (visa )?sponsorship (needed|required)/;
 
-type Extra = { company?: string };
+type Extra = { company?: string; job?: AnswerJob };
 type Rule = {
   name: string;
   test: (n: string, q: Question, f: ProfileFacts) => boolean;
@@ -311,6 +323,39 @@ function salaryFact(f: ProfileFacts, n: string, q: Question): Fact | null {
   return null;
 }
 
+/** Salary strategy (remote text/monthly/annual; onsite = posted max or market x multiplier). undefined = strategy not applicable. */
+function strategyFact(f: ProfileFacts, n: string, q: Question, job: AnswerJob | undefined): Fact | null | undefined {
+  const st = f.salary_strategy;
+  const remote = job?.remote === true || /\bremote\b/.test(n);
+  if (!st || !(job || remote)) return undefined;
+  const raw = q.label.toLowerCase();
+  const cur = /\beur\b|euro|€/.test(raw) ? "EUR" : /\bgbp\b|pound|£|sterling/.test(raw) ? "GBP" : /\busd\b|dollar|\$/.test(raw) ? "USD" : null;
+  const monthly = /\bmonth(ly)?\b|per month|\/ ?mo\b/.test(raw);
+  const numeric = q.inputType === "number";
+  const key = "salary_strategy";
+  const out = (v: number, currency: string): Fact => {
+    const amount = Math.round(v);
+    return numeric ? { key, num: amount, text: String(amount) } : { key, text: `${amount.toLocaleString("en-US")} ${currency} per ${monthly ? "month" : "year"}` };
+  };
+  if (remote) {
+    if (!numeric && (!cur || cur === "USD") && st.remote_text) return { key, text: noDashes(st.remote_text) };
+    const usd = monthly ? (st.remote_monthly_usd ?? (st.remote_annual_usd !== undefined ? st.remote_annual_usd / 12 : undefined))
+      : (st.remote_annual_usd ?? (st.remote_monthly_usd !== undefined ? st.remote_monthly_usd * 12 : undefined));
+    if (usd === undefined) return st.remote_text && !numeric ? { key, text: noDashes(st.remote_text) } : null;
+    const target = cur ?? "USD";
+    const v = target === "USD" ? usd : convert(usd, "USD", target);
+    return v === null ? null : out(v, target);
+  }
+  // onsite / relocation
+  const est = onsiteEstimate(job, { multiplier: st.onsite_multiplier, floorUsdYear: st.onsite_floor_usd_year });
+  const target = cur ?? est.currency;
+  let v = target === est.currency ? est.amount : convert(est.amount, est.currency, target);
+  if (v === null) return null;
+  if (est.basis === "posted_max" && target !== est.currency) v = Math.floor(v); // never round above the posted max
+  if (monthly) v = v / 12;
+  return out(v, target);
+}
+
 const EMP_KW: Array<[string, RegExp]> = [["b2b", /\bb2b\b/], ["contract", /\bcontract(or|ing)?\b/], ["freelance", /\bfreelanc/], ["full time", /\bfull time\b/], ["part time", /\bpart time\b/]];
 
 const RULES: Rule[] = [
@@ -386,7 +431,10 @@ const RULES: Rule[] = [
   {
     name: "relocation_assistance",
     test: (n) => /relocation (assistance|package|support|allowance|benefit|bonus|help)|(assist|help|support).*relocat|relocat.*(assist|package|stipend)/.test(n),
-    resolve: (f) => yn("relocation_assistance_needed", f.relocation_assistance_needed),
+    resolve: (f, _n, q) => {
+      if (!isBoolish(q) && f.relocation_assistance_note) return { key: "relocation_assistance_note", text: f.relocation_assistance_note };
+      return yn("relocation_assistance_needed", f.relocation_assistance_needed);
+    },
   },
   {
     name: "relocation",
@@ -427,7 +475,7 @@ const RULES: Rule[] = [
   {
     name: "salary",
     test: (n) => /salary|compensation|pay expectation|expected (pay|ctc|rate)|desired (pay|rate)|remuneration/.test(n),
-    resolve: (f, n, q) => salaryFact(f, n, q),
+    resolve: (f, n, q, x) => { const r = strategyFact(f, n, q, x.job); return r !== undefined ? r : salaryFact(f, n, q); },
   },
   {
     name: "language_level",
@@ -445,7 +493,19 @@ const RULES: Rule[] = [
     test: (n) => /\blanguages?\b/.test(n) && /speak|fluen|proficien|which|what|spoken|know/.test(n),
     resolve: (f) => (langNames(f).length ? { key: "languages", list: langNames(f), text: langNames(f).join(", ") } : null),
   },
-  { name: "hear", test: (n) => /how did you (hear|find|learn)|where did you (hear|find|learn)|referral source|how you heard|source of (application|referral)/.test(n), resolve: (f) => str("how_did_you_hear", f.how_did_you_hear) },
+  {
+    name: "hear",
+    test: (n) => /how did you (hear|find|learn)|where did you (hear|find|learn)|referral source|how you heard|source of (application|referral)/.test(n),
+    resolve: (f, _n, _q, x) => {
+      const v = f.how_did_you_hear;
+      if (!v) return null;
+      if (v.trim().toLowerCase() !== "auto") return { key: "how_did_you_hear", text: v, list: ["Other"] };
+      const ats = ["greenhouse", "lever", "ashby", "workable", "smartrecruiters"].includes((x.job?.source ?? "").toLowerCase());
+      return ats
+        ? { key: "how_did_you_hear", text: "Company careers page", list: ["Company website", "Careers page", "Careers site", "Corporate website", "Website", "Direct", "Other"] }
+        : { key: "how_did_you_hear", text: "Job board", list: ["Job site", "Online job board", "Job posting", "Online", "Other"] };
+    },
+  },
   {
     name: "referral",
     test: (n) => /\breferred\b|referrer|employee referral|referral name|who referred|\breferral\b/.test(n),
@@ -556,7 +616,19 @@ function resolveRules(q: Question, ctx: AnswerContext): { answer: Answer | null;
 
   // Legal terms beyond submitting an application (arbitration, waivers, NDAs, fees, contracts)
   // are never accepted automatically, not even via facts.answers: the founder decides.
-  if (labelN && LEGAL_TERMS.test(labelN)) return { answer: null, matched: true, factKey: "policy:legal-terms-founder" };
+  if (labelN && LEGAL_HARD.test(labelN)) return { answer: null, matched: true, factKey: "policy:legal-terms-founder" };
+  if (labelN && (ARBITRATION.test(labelN) || (TERMS_ACK.test(labelN) && (q.kind === "checkbox" || isBoolish(q))))) {
+    const pol = ctx.facts.consent_policy;
+    const wantsArb = ARBITRATION.test(labelN);
+    const accepted = wantsArb ? pol?.arbitration === "accept" : pol?.terms_acknowledgement === "accept";
+    const certifyToo = /certif|truthful|accurate/.test(labelN);
+    const okCertify = !certifyToo || pol?.certify_truthful === "yes";
+    const boolKind = q.kind === "checkbox" || isBoolish(q);
+    if (accepted && okCertify && boolKind && !MARKETING.test(labelN)) {
+      return { answer: q.kind === "checkbox" ? { kind: "check", checked: true } : build(q, { key: "consent_policy", bool: true }), matched: true, factKey: wantsArb ? "consent_policy.arbitration" : "consent_policy.terms_acknowledgement" };
+    }
+    if (wantsArb || /terms of (service|use)/.test(labelN)) return { answer: null, matched: true, factKey: "policy:legal-terms-founder" };
+  }
 
   // founder-approved answers win over rules
   const ans = findAnswersFact(ctx.facts, [labelN]);
@@ -586,7 +658,7 @@ function resolveRules(q: Question, ctx: AnswerContext): { answer: Answer | null;
     for (const rule of RULES) {
       if (!rule.test(t, q, ctx.facts)) continue;
       if (rule.name === "eeo") return { answer: answerEeo(q, ctx.facts, t), factKey: "eeo", matched: true };
-      const fact = rule.resolve(ctx.facts, t, q, { company: ctx.company });
+      const fact = rule.resolve(ctx.facts, t, q, { company: ctx.company, job: ctx.job });
       return { answer: fact ? build(q, fact) : null, factKey: fact?.key, matched: true };
     }
     // data-processing consent for this application only
