@@ -73,8 +73,8 @@ export function isDue(db: DB, s: Settings): boolean {
   const sched = new Date(d);
   sched.setHours(s.scheduleHour, s.scheduleMinute, 0, 0);
   if (d < sched) return false;
-  const start = new Date(d); start.setHours(0, 0, 0, 0);
-  const r = db.prepare("SELECT id FROM runs WHERE started_at >= ? AND status IN ('ok','running') LIMIT 1").get(start.toISOString());
+  // Only runs started after today's scheduled time count (manual early-morning runs don't cancel the daily one).
+  const r = db.prepare("SELECT id FROM runs WHERE started_at >= ? AND status IN ('ok','running') LIMIT 1").get(sched.toISOString());
   return !r;
 }
 

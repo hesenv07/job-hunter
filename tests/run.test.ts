@@ -109,3 +109,17 @@ describe("daily run (orchestrator)", () => {
     expect(applyCalls).toHaveLength(0);
   });
 });
+
+describe("schedule catch-up", () => {
+  it("a manual run before the scheduled time does not cancel today's scheduled run", async () => {
+    const { isDue } = await import("../src/run/daily.js");
+    const { DEFAULT_SETTINGS } = await import("../src/config/settings.js");
+    const now = new Date();
+    const s = { ...DEFAULT_SETTINGS, scheduleHour: now.getHours(), scheduleMinute: 0 };
+    const early = new Date(now); early.setHours(now.getHours(), 0, 0, 0); early.setTime(early.getTime() - 60_000);
+    db.prepare("INSERT INTO runs(started_at, dry_run, status) VALUES (?, 1, 'ok')").run(early.toISOString());
+    expect(isDue(db, s)).toBe(true);
+    db.prepare("INSERT INTO runs(started_at, dry_run, status) VALUES (?, 0, 'ok')").run(new Date().toISOString());
+    expect(isDue(db, s)).toBe(false);
+  });
+});
