@@ -9,6 +9,8 @@ export interface ScoreResult {
   eligible: boolean;
   reasons: string[];
   parts: { role: number; skills: number; seniority: number; location: number; adjustments: number };
+  /** Hard ceiling (e.g. visa sponsorship unclear) that the LLM cannot lift. */
+  cap?: number;
 }
 
 type Level = "intern" | "junior" | "mid" | "senior" | "lead" | "principal" | "unknown";
@@ -69,9 +71,6 @@ const RESTRICT_PATTERNS = [
   /\b(legally )?authori[sz]ed to work in (the )?(u\.?s\.?a?|united states|canada|uk|united kingdom|eu)\b[^.\n]{0,40}/i,
 ];
 const NO_SPONSOR = /\b(unable|not able|cannot|can't|do not|don't|won't|will not|no)\b[^.\n]{0,25}\b(sponsor|sponsorship|visa)\b|\bno (visa )?sponsorship\b|\bsponsorship (is )?not (available|provided|offered)\b/i;
-const SPONSOR = /\b(visa sponsorship|sponsor (your |a )?visa|relocation (support|package|assistance|bonus)|we (will|can) (help you )?relocate|relocation (is )?(provided|offered|available)|help with relocation|relocate to)\b/i;
-const WORLDWIDE = /\b(worldwide|anywhere|global(ly)?|any (country|location|timezone)|work from anywhere|fully distributed)\b/i;
-
 export function detectRestrictedRegions(job: Pick<JobPosting, "location" | "description" | "title">): string[] {
   const loc = job.location ?? "";
   const regions = new Set<string>();
@@ -98,7 +97,32 @@ export function candidateRegions(profile: CandidateProfile): Set<string> {
 /** Locations like Baku (UTC+4) sit inside "Europe/EMEA ± 3h" windows: treat as a soft maybe. */
 const SOFT_OK = new Set(["Europe"]);
 
-export function locationFit(job: JobPosting, profile: CandidateProfile, settings: Settings): { points: number; eligible: boolean; reasons: string[] } {
+
+const VISA_SPONSOR = /\b(visa sponsorship (is )?(available|provided|offered)|(we|will|can|happy to|able to) (also )?(provide |offer )?(visa )?sponsor(ship)?\b|sponsor (your |a |work )?(visa|work permit)s?|visa (support|assistance)|work permit (support|assistance)|(offer|provide|including|incl\.?|with) visa sponsorship|blue card)\b/i;
+const RELOC_HELP = /\b(relocation (support|package|assistance|bonus|budget|stipend)|(we|will|can) (help you |support you to )?relocate|relocation (is )?(provided|offered|available|covered)|help with relocation|relocation to [A-Z])/i;
+const CLEARANCE = /\b(security clearance|clearance (is )?required|(u\.?s\.?|us) citizen(ship)? (is )?(required|only)|must be a (u\.?s\.?|us) citizen|itar|ts\/sci|public trust)\b/i;
+const WORLDWIDE_LOC = /\b(worldwide|anywhere|global(ly)?|international|remote first|any (country|location))\b/i;
+const WORLDWIDE_DESC = /\b(anywhere in the world|work from anywhere|from any country|location[- ]independent|remote[ ,-]+worldwide|worldwide remote|hire (globally|anywhere|worldwide)|regardless of (your )?location)\b/i;
+const REGION_LOC = /\b(europe|emea|eu|eea|cet|cest|asia|apac|americas|latam|north america|middle east|mena|caucasus|cis|timezone|time zone|utc|gmt)\b/i;
+
+/** Places named in a job's location field, minus work-mode noise. [] means "not specific". */
+export function locationPlaces(location: string): string[] {
+  return (location ?? "")
+    .split(/[;|/•·]|\s+-\s+|\s+–\s+|,(?=\s*[A-Z][a-z])|\bor\b|\band\b/)
+    .map((x) => x.replace(/\((remote|hybrid|on-?site|office)\)/gi, " ").replace(/\b(remote|hybrid|on-?site|in[- ]office|office|full[- ]time|part[- ]time|contract|flexible|or|and|only|based|preferred|position|role)\b/gi, " ").replace(/[()[\]]/g, " ").replace(/\s+/g, " ").trim())
+    .filter((x) => x.length >= 2 && !/^\d+$/.test(x));
+}
+
+/** "Baku, Azerbaijan" + authorizations -> lowercase place names the candidate may work in. */
+export function candidatePlaces(profile: CandidateProfile): string[] {
+  const out = new Set<string>();
+  for (const part of [profile.location, ...profile.citizenship, ...profile.workAuthorization]) {
+    for (const t of (part ?? "").split(/[,;/]/)) { const v = t.trim().toLowerCase(); if (v.length >= 2) out.add(v); }
+  }
+  return [...out];
+}
+
+export function locationFit(job: JobPosting, profile: CandidateProfile, settings: Settings): { points: number; eligible: boolean; reasons: string[]; cap?: number } {
   const reasons: string[] = [];
   const text = `${job.title}\n${job.location}\n${job.description}`;
   const restricted = detectRestrictedRegions(job);
@@ -109,32 +133,45 @@ export function locationFit(job: JobPosting, profile: CandidateProfile, settings
   if (settings.countriesInclude.length && !/remote|anywhere|worldwide/i.test(loc) && !settings.countriesInclude.some((c) => loc.includes(c.toLowerCase())))
     return { points: 0, eligible: false, reasons: ["not in included countries"] };
 
-  const sponsors = SPONSOR.test(text) || job.relocation === true;
+  const needsVisa = profile.needsVisaSponsorship !== false;
   const noSponsor = NO_SPONSOR.test(text);
+  const visa = VISA_SPONSOR.test(text) && !noSponsor;
+  const relocHelp = RELOC_HELP.test(text) || job.relocation === true;
   const isRemote = job.remote === true || /\bremote\b/i.test(`${job.title} ${job.location}`);
+  const worldwide = WORLDWIDE_LOC.test(job.location ?? "") || WORLDWIDE_DESC.test(job.description ?? "");
+
+  if (needsVisa && CLEARANCE.test(text)) return { points: 0, eligible: false, reasons: ["requires citizenship / security clearance"] };
+
+  // Specific places in the location field ("Germany (Remote)", "Austin, TX; Washington, DC").
+  const places = locationPlaces(job.location ?? "");
+  const specific = places.length > 0 && !worldwide && !places.some((p) => REGION_LOC.test(p));
+  const mineP = candidatePlaces(profile);
+  const inMyPlace = places.some((p) => mineP.some((m) => p.toLowerCase().includes(m) || m.includes(p.toLowerCase())));
 
   if (restricted.length) {
     const blocked = restricted.filter((r) => !mine.has(r) && !SOFT_OK.has(r));
-    if (blocked.length && !(sponsors && profile.openToRelocation && !isRemote)) {
-      return { points: 0, eligible: false, reasons: [`restricted to ${blocked.join("/")}`] };
-    }
+    if (blocked.length && !(visa && profile.openToRelocation)) return { points: 0, eligible: false, reasons: [`restricted to ${blocked.join("/")}`] };
     if (restricted.some((r) => SOFT_OK.has(r) && !mine.has(r))) reasons.push("Europe/EMEA timezone role — check eligibility");
   }
-  if (isRemote && profile.openToRemote) {
-    const pts = WORLDWIDE.test(text) ? 20 : 16;
-    reasons.push(WORLDWIDE.test(text) ? "remote, worldwide" : "remote");
-    return { points: pts, eligible: true, reasons };
+
+  if (isRemote && profile.openToRemote && (!specific || inMyPlace)) {
+    reasons.push(worldwide ? "remote, worldwide" : inMyPlace ? "remote, your country listed" : "remote (region not specified)");
+    return { points: worldwide || inMyPlace ? 20 : 15, eligible: true, reasons };
   }
-  if (sponsors && profile.openToRelocation && !noSponsor) {
-    reasons.push("relocation / visa support");
-    return { points: 20, eligible: true, reasons };
+  if (specific && inMyPlace) { reasons.push("located in your country"); return { points: 18, eligible: true, reasons }; }
+
+  // From here the job is tied to places the candidate is not in => relocation path.
+  const where = places.slice(0, 2).join(" / ") || "onsite";
+  if (!profile.openToRelocation || !settings.relocation) return { points: 0, eligible: false, reasons: [`${isRemote ? "remote only in" : "onsite in"} ${where}`] };
+  if (needsVisa && noSponsor) return { points: 0, eligible: false, reasons: [`${where}: no visa sponsorship`] };
+  if (visa) { reasons.push(`${where}: visa sponsorship${relocHelp ? " + relocation" : ""}`); return { points: 20, eligible: true, reasons }; }
+  if (!needsVisa) { reasons.push(`${where}: relocation${relocHelp ? " support" : ""}`); return { points: relocHelp ? 18 : 12, eligible: true, reasons }; }
+  if (relocHelp) {
+    reasons.push(`${where}: relocation help, visa sponsorship not stated`);
+    return { points: 8, eligible: true, reasons, cap: 65 };
   }
-  if (profile.needsVisaSponsorship !== false && noSponsor) return { points: 0, eligible: false, reasons: ["onsite, no visa sponsorship"] };
-  if (!isRemote) {
-    reasons.push("onsite/hybrid without stated relocation support");
-    return { points: 4, eligible: settings.relocation, reasons };
-  }
-  return { points: 8, eligible: profile.openToRemote, reasons };
+  reasons.push(`${isRemote ? "remote only in" : "onsite in"} ${where}, no sponsorship stated`);
+  return { points: 0, eligible: false, reasons };
 }
 
 const LANG_REQ = /\b(fluent|native|business[- ]level|proficient|professional)\s+(german|french|dutch|spanish|italian|portuguese|polish|swedish|danish|norwegian|finnish|japanese|korean|chinese|mandarin|hebrew|czech|hungarian|turkish|russian|arabic)\b|\b(german|french|dutch|spanish|italian|portuguese|polish|swedish|danish|norwegian|finnish|japanese|korean|mandarin|czech|turkish|russian|arabic)\s+(is\s+)?(required|mandatory|a must|c1|c2|b2)\b/i;
@@ -187,7 +224,8 @@ export function ruleScore(job: JobPosting, profile: CandidateProfile, settings: 
   let score = Math.max(0, Math.min(100, total));
   if (!lf.eligible) score = Math.min(score, 30);
   if (sim < 0.25) score = Math.min(score, 45);
-  return { score, eligible: lf.eligible, reasons, parts: { role, skills, seniority, location: lf.points, adjustments } };
+  if (lf.cap !== undefined) score = Math.min(score, lf.cap);
+  return { score, eligible: lf.eligible, reasons, parts: { role, skills, seniority, location: lf.points, adjustments }, cap: lf.cap };
 }
 
 // ---------- LLM refinement ----------
@@ -234,6 +272,7 @@ export function combine(rule: ScoreResult, llm: { score: number; eligible: boole
   const eligible = rule.eligible && llm.eligible && !llm.injectionSuspected;
   let score = Math.round(0.4 * rule.score + 0.6 * llm.score);
   if (!eligible) score = Math.min(score, 30);
+  if (rule.cap !== undefined) score = Math.min(score, rule.cap);
   const reasons = [...new Set([...llm.reasons, ...rule.reasons])].slice(0, 8);
   if (llm.injectionSuspected) reasons.unshift("AI flagged possible prompt injection in the post");
   return { ...rule, score, eligible, reasons };

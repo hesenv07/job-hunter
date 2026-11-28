@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: Settings = {
     warmupStart: 5,
     warmupStep: 2,
     followUpAfterDays: 7,
-    llmScoringPerRun: 40,
+    llmScoringPerRun: 60,
     sameCompanyCooldownDays: 60,
   },
   blacklist: { companies: [], keywords: [], countries: [] },

@@ -154,7 +154,7 @@ export async function runDaily(opts: RunOptions = {}): Promise<{ runId: number |
         const gmailReady = !!settings.gmailAddress && !!getGmailAppPassword(settings.gmailAddress);
         if (!gmailReady && !dryRun) log.warn("outreach skipped: Gmail not set up (npm run setup:gmail)");
         else {
-          const candidates = (db.prepare(`SELECT * FROM jobs WHERE status IN ('scored') AND eligible = 1 AND score >= ? ORDER BY score DESC LIMIT 60`).all(settings.scoreThreshold) as JobRowDb[])
+          const candidates = (db.prepare(`SELECT * FROM jobs WHERE status IN ('scored') AND eligible = 1 AND score >= ? AND score_llm IS NOT NULL ORDER BY score DESC LIMIT 60`).all(settings.scoreThreshold) as JobRowDb[])
             .filter((j) => !canAutoApply(jobForApply(j)))
             .map((j) => ({ jobId: j.id, company: j.company, companyUrl: j.company_url, title: j.title, description: j.description, url: j.url, score: j.score ?? 0 }));
           const r = await runOutreach(db, llm, settings, { runId, dryRun, cvPath: cv.cv.path, cvVersionId: cv.versionId, profile, facts, candidates });
@@ -210,7 +210,14 @@ async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: 
     stats.scored++;
     const status = !rs.eligible ? "ineligible" : rs.score >= s.scoreThreshold ? "scored" : "below_threshold";
     upd.run(rs.score, rs.score, null, JSON.stringify(rs.reasons), rs.eligible ? 1 : 0, status, r.id);
-    if (rs.eligible && rs.score >= s.scoreThreshold - 15) refine.push({ row: r, job, rule: rs });
+  }
+  // LLM shortlist: today's new jobs plus the unrefined backlog of the last 14 days, best first.
+  const since = new Date(Date.now() - 14 * 86400000).toISOString();
+  const pool = db.prepare(`SELECT * FROM jobs WHERE eligible = 1 AND score_llm IS NULL AND status IN ('scored','below_threshold') AND score >= ? AND first_seen_at >= ? ORDER BY score DESC LIMIT ?`)
+    .all(s.scoreThreshold - 15, since, s.caps.llmScoringPerRun) as JobRowDb[];
+  for (const r of pool) {
+    const job = rowToPosting(r);
+    refine.push({ row: r, job, rule: ruleScore(job, profile, s, facts) });
   }
   if (llm) {
     refine.sort((a, b) => b.rule.score - a.rule.score);
@@ -242,7 +249,9 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     log.warn("auto-apply skipped: needs CV and profile-facts.yaml");
     return;
   }
-  const candidates = db.prepare("SELECT * FROM jobs WHERE status = 'scored' AND eligible = 1 AND score >= ? ORDER BY score DESC LIMIT 200").all(s.scoreThreshold) as JobRowDb[];
+  // With an LLM available, only act on jobs whose score the LLM confirmed (rules alone over-match).
+  const confirmed = llm ? "AND score_llm IS NOT NULL" : "";
+  const candidates = db.prepare(`SELECT * FROM jobs WHERE status = 'scored' AND eligible = 1 AND score >= ? ${confirmed} ORDER BY score DESC LIMIT 200`).all(s.scoreThreshold) as JobRowDb[];
   const insApp = db.prepare(`INSERT INTO applications(job_id, company_norm, role_norm, cv_version_id, run_id, method, status, dry_run, cover_letter, answers_json, screenshots_json, needs_reason, error, created_at, submitted_at, updated_at)
     VALUES (?,?,?,?,?,'ats',?,?,?,?,?,?,?,?,?,?)`);
   let planned = 0;

@@ -32,7 +32,7 @@ Running the LLM on every job would take hours (~5 s per call × hundreds of jobs
 - location eligibility: 20
 - adjustments for language, salary and injection
 
-Jobs at `threshold-15` or above (max `caps.llmScoringPerRun`, default 40) are refined by the LLM. The final score is `0.4·rule + 0.6·llm`. The LLM can lower eligibility but can never raise it: a rule-ineligible job stays ineligible.
+Jobs at `threshold-15` or above (max `caps.llmScoringPerRun`, default 60) are refined by the LLM. The final score is `0.4·rule + 0.6·llm`. The LLM can lower eligibility but can never raise it: a rule-ineligible job stays ineligible.
 
 ## 6. Prompt-injection hygiene is enforced in code, not only in prompts
 - Untrusted text (posts, emails, pages, CV) is wrapped in random `<DATA_xxxxxxxxxxxx>` tags. Forged tags are stripped.

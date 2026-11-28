@@ -90,3 +90,31 @@ describe("prompt-injection hygiene", () => {
     expect(b.reasons.join()).toMatch(/prompt injection/);
   });
 });
+
+describe("location eligibility (live false positives)", () => {
+  const p = (o: Partial<JobPosting>) => ruleScore(job({ description: "TypeScript React Node.js PostgreSQL AWS", ...o }), profile, DEFAULT_SETTINGS);
+  it("remote limited to listed countries the candidate is not in", () => {
+    expect(p({ location: "Germany (Remote)" }).eligible).toBe(false);
+    expect(p({ location: "Canada (Remote), United States (Remote), United Kingdom (Remote)" }).eligible).toBe(false);
+  });
+  it("onsite US with only 'willing to relocate' is not eligible", () => {
+    const r = p({ location: "San Francisco Bay Area", remote: null, relocation: true, description: "Candidates must reside in or be willing to relocate to the San Francisco Bay Area. TypeScript React" });
+    expect(r.eligible && r.score >= 70).toBe(false);
+  });
+  it("security clearance / citizenship roles are ineligible", () => {
+    expect(p({ location: "Washington, DC", remote: null, description: "Active security clearance required. TypeScript" }).eligible).toBe(false);
+  });
+  it("candidate's own country and worldwide remain eligible", () => {
+    expect(p({ location: "Baku, Azerbaijan", remote: false }).eligible).toBe(true);
+    expect(p({ location: "Remote - Worldwide" }).eligible).toBe(true);
+    expect(p({ location: "Remote", description: "Work from anywhere in the world. TypeScript React" }).score).toBeGreaterThanOrEqual(75);
+  });
+  it("relocation help without visa sponsorship is capped below threshold, LLM cannot lift it", () => {
+    const r = p({ location: "Amsterdam, Netherlands", remote: false, description: "TypeScript React Node.js. We offer a relocation package." });
+    expect(r.score).toBeLessThanOrEqual(65);
+    expect(combine(r, { score: 100, eligible: true, reasons: [], injectionSuspected: false }).score).toBeLessThanOrEqual(65);
+  });
+  it("explicit visa sponsorship onsite is eligible", () => {
+    expect(p({ location: "Berlin, Germany", remote: false, description: "TypeScript React Node.js. Visa sponsorship is available and we provide relocation support." }).eligible).toBe(true);
+  });
+});
