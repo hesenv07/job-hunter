@@ -16,14 +16,15 @@ import { homedir } from "node:os";
 import { join, basename, extname } from "node:path";
 
 const args = process.argv.slice(2);
-const mode = args.includes("--all") ? "all" : args.includes("--files") ? "files" : "staged";
+const mode = args.includes("--history") ? "history" : args.includes("--all") ? "all" : args.includes("--files") ? "files" : "staged";
 
 function git(...a) {
   return execFileSync("git", a, { encoding: "utf8" });
 }
 
 let files;
-if (mode === "staged") files = git("diff", "--cached", "--name-only", "--diff-filter=ACMR").split("\n");
+if (mode === "history") files = [];
+else if (mode === "staged") files = git("diff", "--cached", "--name-only", "--diff-filter=ACMR").split("\n");
 else if (mode === "all") files = git("ls-files", "--cached", "--others", "--exclude-standard").split("\n");
 else files = args.slice(args.indexOf("--files") + 1);
 files = files.filter(Boolean);
@@ -125,6 +126,31 @@ for (const f of files) {
   });
 }
 
+// --history: every line ever added in any commit, plus every path ever tracked.
+if (mode === "history") {
+  const paths = new Set(git("log", "--all", "--name-only", "--format=").split("\n").filter(Boolean));
+  for (const f of paths) for (const fb of FORBIDDEN_FILE) if (fb.re.test(f)) findings.push({ file: f, line: 0, rule: "forbidden-file(history)", detail: fb.why });
+  const log = execFileSync("git", ["log", "-p", "--all", "--format=@@commit %h", "--no-color", "--unified=0"], { encoding: "utf8", maxBuffer: 1 << 30 });
+  let commit = "";
+  let file = "";
+  for (const line of log.split("\n")) {
+    if (line.startsWith("@@commit ")) { commit = line.slice(9); continue; }
+    if (line.startsWith("+++ b/")) { file = line.slice(6); continue; }
+    if (!line.startsWith("+") || line.startsWith("+++")) continue;
+    if (SKIP_CONTENT.some((r) => r.test(file)) || line.includes("secret-scan:allow")) continue;
+    const body = line.slice(1);
+    for (const r of RULES) {
+      const re = new RegExp(r.re.source, r.re.flags.includes("g") ? r.re.flags : r.re.flags + "g");
+      for (const m of body.matchAll(re)) {
+        if (r.allow && r.allow(m[0])) continue;
+        findings.push({ file: `${commit}:${file}`, line: 0, rule: r.id, detail: redact(m[0]) });
+      }
+    }
+    const low = body.toLowerCase();
+    for (const p of personal) if (low.includes(p)) findings.push({ file: `${commit}:${file}`, line: 0, rule: "personal-data", detail: redact(p) });
+  }
+}
+
 function redact(s) {
   s = String(s);
   return s.length <= 6 ? "***" : s.slice(0, 3) + "***" + s.slice(-2);
@@ -136,4 +162,5 @@ if (findings.length) {
   console.error(`\nFix the file, or add "secret-scan:allow" to a line that is a false positive.\n`);
   process.exit(1);
 }
-if (mode !== "staged") console.log(`secret-scan: ${files.length} files clean.`);
+if (mode === "history") console.log("secret-scan: git history clean.");
+else if (mode !== "staged") console.log(`secret-scan: ${files.length} files clean.`);

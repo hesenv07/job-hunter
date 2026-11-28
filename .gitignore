@@ -33,3 +33,4 @@ playwright-report/
 STOP
 KILL
 feed.md
+.pii-blocklist

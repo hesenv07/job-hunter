@@ -15,12 +15,28 @@ Use ONLY facts from the candidate CV text and profile; never invent employers, n
 Mention eligibility plainly when relevant (remote from <location> / open to relocation). End with the candidate's full name.
 No links or email addresses unless they come from the candidate facts.`;
 
-/** Removes any URL/email the model produced that is not one of the founder's own. */
+function hostPath(u: string): { host: string; path: string } | null {
+  try {
+    const x = new URL(/^https?:\/\//i.test(u) ? u : `https://${u}`);
+    return { host: x.hostname.replace(/^www\./, "").toLowerCase(), path: x.pathname.replace(/\/+$/, "").toLowerCase() };
+  } catch { return null; }
+}
+
+/** Removes any URL/domain/email the model produced that is not exactly one of the founder's own. */
 export function sanitizeLetter(text: string, facts: ProfileFacts | null): string {
-  const allowed = [facts?.email, facts?.linkedin, facts?.github, facts?.website, facts?.portfolio].filter(Boolean).map((s) => String(s).toLowerCase());
+  const own = [facts?.linkedin, facts?.github, facts?.website, facts?.portfolio].filter(Boolean).map((s) => hostPath(String(s))).filter(Boolean) as { host: string; path: string }[];
+  const ownEmail = (facts?.email ?? "").toLowerCase();
+  const allowed = (u: string) => {
+    const h = hostPath(u);
+    return !!h && own.some((o) => o.host === h.host && (h.path === o.path || (o.path !== "" && h.path.startsWith(o.path + "/"))));
+  };
   return text
-    .replace(/https?:\/\/[^\s)]+/gi, (u) => (allowed.some((a) => u.toLowerCase().includes(a.replace(/^https?:\/\//, ""))) ? u : ""))
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (e) => (allowed.includes(e.toLowerCase()) ? e : ""))
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, (e) => (e.toLowerCase() === ownEmail ? e : ""))
+    .replace(/\bhttps?:\/\/[^\s)<>"]+/gi, (u) => (allowed(u.replace(/[.,;:!?]+$/, "")) ? u : ""))
+    .replace(/\b(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|io|dev|net|org|ai|app|co|me|xyz|info|biz|ru|az)(?:\/[^\s)<>"]*)?/gi, (u, off: number, all: string) => {
+      if (all.slice(Math.max(0, off - 8), off).match(/https?:\/\/$|@/)) return u; // part of an already-checked URL/email
+      return allowed(u.replace(/[.,;:!?]+$/, "")) ? u : "";
+    })
     .replace(/[ \t]{2,}/g, " ")
     .trim();
 }

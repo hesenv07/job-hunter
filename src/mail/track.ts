@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DB } from "../db/index.js";
 import { now, kvGet, kvSet } from "../db/index.js";
 import type { LlmClient } from "../llm/types.js";
@@ -153,7 +154,8 @@ export async function processInbox(
     "INSERT OR IGNORE INTO emails(message_id, in_reply_to, from_addr, from_domain, subject, received_at, snippet, classification, confidence, summary, application_id, outreach_id, company_norm, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
   );
   for (const e of [...emails].sort((a, b) => a.date.getTime() - b.date.getTime())) {
-    if (db.prepare("SELECT 1 FROM emails WHERE message_id = ?").get(e.messageId)) continue;
+    const hashed = "sha256:" + createHash("sha256").update(e.messageId).digest("hex");
+    if (db.prepare("SELECT 1 FROM emails WHERE message_id IN (?, ?)").get(e.messageId, hashed)) continue;
     if (own && e.from === own) continue;
     try {
       const link = linkEmail(db, e);
@@ -164,7 +166,10 @@ export async function processInbox(
         ? await classifyReply(llm, e)
         : { cls: "other", confidence: 0, summary: "", optOut: false, needsFounder: false };
       db.transaction(() => {
-        const r = insert.run(e.messageId, e.inReplyTo, e.from, e.fromDomain, e.subject.slice(0, 300), e.date.toISOString(), e.text.replace(/\s+/g, " ").slice(0, 280), act ? c.cls : null, c.confidence, c.summary || null, link.app?.id ?? null, link.outreach?.id ?? null, link.companyNorm, now());
+        // Privacy: mail we do not act on keeps only a hash of its id (dedupe), nothing personal.
+        const r = act
+          ? insert.run(e.messageId, e.inReplyTo, e.from, e.fromDomain, e.subject.slice(0, 300), e.date.toISOString(), e.text.replace(/\s+/g, " ").slice(0, 280), c.cls, c.confidence, c.summary || null, link.app?.id ?? null, link.outreach?.id ?? null, link.companyNorm, now())
+          : insert.run(hashed, null, "", "", "", e.date.toISOString(), "", null, null, null, null, null, null, now());
         if (r.changes && act) applyOutcome(db, e, c, link, res);
       })();
       res.processed++;

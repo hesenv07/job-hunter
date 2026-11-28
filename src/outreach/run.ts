@@ -150,17 +150,18 @@ export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ct
     if (isHalted().halted) { stop = true; skip("halted"); continue; }
     if (!canEmailMore(db, settings, dry ? planned : 0)) { skip("daily_cap"); continue; }
 
-    // Discovery writes the address into the companies table; ONLY that stored address is ever used.
+    // ONLY the address returned by discovery (validated, cached per company+domain) is ever used.
+    let found: Awaited<ReturnType<typeof findPublicHiringEmail>> = null;
     try {
-      await findPublicHiringEmail({ company: c.company, companyUrl: c.companyUrl, jobDescription: c.description, jobUrl: c.url }, ctx.http, db);
+      found = await findPublicHiringEmail({ company: c.company, companyUrl: c.companyUrl, jobDescription: c.description, jobUrl: c.url }, ctx.http, db);
     } catch (e) {
       skip("discover_failed");
       log.warn(`discover failed: ${(e as Error).message}`);
       continue;
     }
-    const comp = db.prepare("SELECT public_email, email_source_url FROM companies WHERE name_norm = ?").get(companyNorm) as { public_email: string | null; email_source_url: string | null } | undefined;
-    const to = comp?.public_email?.toLowerCase();
-    if (!to || !comp?.email_source_url || !isRoleAddress(to)) { skip("no_public_email"); continue; }
+    const to = found?.email.toLowerCase();
+    const comp = found ? { email_source_url: found.sourceUrl } : null;
+    if (!to || !comp || !isRoleAddress(to)) { skip("no_public_email"); continue; }
     if (isSuppressed(db, to)) { skip("suppressed"); continue; }
 
     const letter = await composeOutreach(llm, { profile: ctx.profile, facts: ctx.facts, company: c.company, job: { title: c.title, description: c.description, url: c.url } }).catch(() => null);

@@ -32,6 +32,7 @@ function flag(args: string[], name: string): boolean { return args.includes(name
 function opt(args: string[], name: string): string | undefined { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; }
 
 async function main() {
+  process.umask(0o077); // DB, screenshots, logs, letters: owner-only
   const [cmd, ...args] = process.argv.slice(2);
   ensureDataDirs();
   switch (cmd) {

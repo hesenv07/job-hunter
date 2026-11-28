@@ -87,3 +87,26 @@ Keychain `company.JOBHUNTER_TG_TOKEN` and `company.JOBHUNTER_TG_CHAT_ID` follow 
   - forbidden file types
   - the founder's own name, email and phone, read from the local facts file
 - Commits use the GitHub noreply identity.
+
+## 13. Security hardening after review (2026-11-29)
+A read-only security review found these issues. They were fixed before the first push.
+- **Founder's name in a UI mock and an absolute home path in a setup script.**
+  - Both are scrubbed from every commit (history rewritten before the first push).
+  - `.pii-blocklist` (local, gitignored) feeds the scanner.
+  - `npm run scan:history` scans every line ever committed.
+- **Outreach recipient poisoning.**
+  - The company site must exactly match the company name.
+  - The address must be on that site's domain.
+  - The cache is keyed by company + domain.
+  - No site means no email.
+  - Discovery uses manual redirects and DNS checks against private, loopback and link-local IPs (SSRF).
+- **Legal terms.** Arbitration, waivers, ToS, NDAs, fees and payments are never auto-accepted, not even through `answers`. Only privacy and data-processing consent for the application is auto-ticked.
+- **Form filler host pinning.** The page host is re-checked after navigation and right before clicking submit. Loopback URLs are allowed only in tests (`JOB_HUNTER_TEST_LOOPBACK=1`).
+- **Unconfirmed submissions.** If submit was clicked but no confirmation appeared, the application becomes `unconfirmed`. It counts as submitted for dedupe, cooldown and caps, is never retried, and goes to the founder queue.
+- **Privacy.**
+  - Unrelated inbox mail is stored only as a hash of its Message-ID.
+  - Retention: logs 60 d, screenshots 180 d. DB rows for job-related email are kept; a pruning job for them needs founder approval because it deletes data.
+  - `umask 077` for every file the app creates.
+- **Cover-letter links** are checked by exact host and path.
+
+Accepted risk: the dashboard has no per-install token. Any local process running as the same user can call it, but such a process can read the data dir directly anyway.

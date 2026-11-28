@@ -14,7 +14,7 @@ function startOfToday(): string {
 
 /** Real (non-dry) ATS applications submitted today. */
 export function applicationsToday(db: DB): number {
-  return (db.prepare("SELECT COUNT(*) n FROM applications WHERE status IN ('submitted') AND dry_run = 0 AND submitted_at >= ?").get(startOfToday()) as { n: number }).n;
+  return (db.prepare("SELECT COUNT(*) n FROM applications WHERE status IN ('submitted','unconfirmed') AND dry_run = 0 AND submitted_at >= ?").get(startOfToday()) as { n: number }).n;
 }
 
 export function emailsToday(db: DB): number {
@@ -46,7 +46,7 @@ export function companyContactBlocked(db: DB, company: string, title: string, co
   const same = db.prepare("SELECT id FROM applications WHERE company_norm = ? AND role_norm = ? AND status NOT IN ('failed','skipped','dry_run') LIMIT 1").get(c, r);
   if (same) return "already_applied_same_role";
   const since = new Date(Date.now() - cooldownDays * DAY).toISOString();
-  const recentApp = db.prepare("SELECT id FROM applications WHERE company_norm = ? AND status IN ('submitted','replied','interview','rejected','offer','needs_founder') AND created_at >= ? LIMIT 1").get(c, since);
+  const recentApp = db.prepare("SELECT id FROM applications WHERE company_norm = ? AND status IN ('submitted','unconfirmed','replied','interview','rejected','offer','needs_founder') AND created_at >= ? LIMIT 1").get(c, since);
   if (recentApp) return "company_cooldown";
   const recentMail = db.prepare("SELECT id FROM outreach WHERE company_norm = ? AND kind = 'initial' AND status IN ('sent','replied','bounced') AND created_at >= ? LIMIT 1").get(c, since);
   if (recentMail) return "company_cooldown_email";

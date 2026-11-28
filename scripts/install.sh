@@ -4,6 +4,7 @@
 #   app : ~/Library/Application Support/JobHunter/app
 #   data: ~/Library/Application Support/JobHunter/data   (CV, facts, DB, screenshots, logs)
 set -euo pipefail
+umask 077
 REPO=${0:A:h:h}
 BASE="$HOME/Library/Application Support/JobHunter"
 APP="$BASE/app"

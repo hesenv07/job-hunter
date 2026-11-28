@@ -155,3 +155,13 @@ describe("cover letter safety", () => {
     expect(llm.calls[0].prompt).toMatch(/kind="job_post"/);
   });
 });
+
+describe("cover letter link check (host-exact)", () => {
+  const facts = { full_name: "Jane Doe", email: "jane.doe@example.com", github: "https://github.com/janedoe" } as ProfileFacts;
+  it("drops look-alike URLs and bare domains", () => {
+    const s = sanitizeLetter("See https://evil.example/?github.com/janedoe and evil-site.com/x and https://github.com/janedoe/repo and github.com/someoneelse", facts);
+    expect(s).not.toMatch(/evil/);
+    expect(s).not.toMatch(/someoneelse/);
+    expect(s).toMatch(/https:\/\/github\.com\/janedoe\/repo/);
+  });
+});

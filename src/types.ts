@@ -137,6 +137,8 @@ export type ApplicationStatus =
   | "queued"
   | "dry_run"
   | "submitted"
+  /** Submit was clicked but no confirmation seen: counts as submitted, never retried, founder checks. */
+  | "unconfirmed"
   | "needs_founder"
   | "failed"
   | "skipped"

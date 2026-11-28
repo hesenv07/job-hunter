@@ -28,7 +28,8 @@
     "install:mac": "zsh scripts/install.sh",
     "prepare": "git config core.hooksPath .githooks || true",
     "setup:telegram": "tsx scripts/setup-telegram.ts",
-    "uninstall:mac": "zsh scripts/uninstall.sh"
+    "uninstall:mac": "zsh scripts/uninstall.sh",
+    "scan:history": "node scripts/secret-scan.mjs --history"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

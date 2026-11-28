@@ -1,3 +1,5 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import type { DB } from "../db/index.js";
 import { getDb, now } from "../db/index.js";
 import { normCompany } from "../core/normalize.js";
@@ -14,19 +16,87 @@ export const USER_AGENT = "JobHunterBot/1.0 (personal job search; polite, robots
 const PAGES = ["/careers", "/jobs", "/", "/contact", "/about", "/company"];
 const MAX_REQUESTS = 6; // robots.txt + 5 pages
 const RECHECK_DAYS = 30;
-const MAX_BODY = 600_000;
+const MAX_BODY = 1_500_000;
 
-export const defaultHttp: HttpGet = async (url, { timeoutMs, userAgent }) => {
-  await new Promise((r) => setTimeout(r, 400)); // be polite
-  const res = await fetch(url, {
-    redirect: "follow",
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { "User-Agent": userAgent, Accept: "text/html,text/plain;q=0.9" },
-  });
-  const ct = res.headers.get("content-type") ?? "";
-  const text = /text\/|html|xml/i.test(ct) || ct === "" ? (await res.text()).slice(0, MAX_BODY) : "";
-  return { status: res.status, text, url: res.url || url };
-};
+const MAX_HOPS = 3;
+
+export function isPrivateIp(ip: string): boolean {
+  const v = ip.toLowerCase();
+  const kind = isIP(v);
+  if (kind === 4) {
+    const [a, b] = v.split(".").map(Number);
+    return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 192 && b === 0);
+  }
+  if (kind === 6) {
+    if (v === "::" || v === "::1") return true;
+    const mapped = v.match(/^::ffff:(.+)$/);
+    if (mapped) {
+      const m = mapped[1];
+      if (isIP(m) === 4) return isPrivateIp(m);
+      const h = m.split(":").map((x) => parseInt(x, 16));
+      if (h.length === 2 && h.every((n) => Number.isFinite(n))) return isPrivateIp(`${h[0] >> 8}.${h[0] & 255}.${h[1] >> 8}.${h[1] & 255}`);
+      return true;
+    }
+    const first = parseInt(v.split(":")[0] || "0", 16);
+    return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80;
+  }
+  return true; // not an IP: refuse
+}
+
+export type LookupFn = (host: string) => Promise<{ address: string }[]>;
+const defaultLookup: LookupFn = (host) => dnsLookup(host, { all: true });
+
+async function assertPublicHost(host: string, lookup: LookupFn): Promise<void> {
+  if (isIP(host)) throw new Error("ip host refused");
+  const addrs = await lookup(host);
+  if (!addrs.length || addrs.some((a) => isPrivateIp(a.address))) throw new Error("private address refused");
+}
+
+async function readCapped(res: Response, max: number): Promise<string> {
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  while (n < max) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    chunks.push(value);
+    n += value.length;
+  }
+  await reader.cancel().catch(() => {});
+  return Buffer.concat(chunks).subarray(0, max).toString("utf8");
+}
+
+/** Safe fetcher: manual same-site redirects (max 3), DNS check of every hop, byte-capped streaming body. */
+export function createHttp(deps: { fetch?: typeof fetch; lookup?: LookupFn } = {}): HttpGet {
+  const f = deps.fetch ?? fetch;
+  const lookup = deps.lookup ?? defaultLookup;
+  return async (url, { timeoutMs, userAgent }) => {
+    await new Promise((r) => setTimeout(r, deps.fetch ? 0 : 400)); // be polite
+    const origin = siteHost(url);
+    if (!origin) throw new Error("unsafe url");
+    let cur = url;
+    for (let hop = 0; hop <= MAX_HOPS; hop++) {
+      const u = new URL(cur);
+      const host = siteHost(cur);
+      if (!host || registrable(host) !== registrable(origin) || (u.port && u.port !== "80" && u.port !== "443")) throw new Error("off-site hop refused");
+      await assertPublicHost(u.hostname, lookup);
+      const res = await f(cur, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs), headers: { "User-Agent": userAgent, Accept: "text/html,text/plain;q=0.9" } });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (!loc) return { status: res.status, text: "", url: cur };
+        cur = new URL(loc, cur).toString();
+        continue;
+      }
+      const ct = res.headers.get("content-type") ?? "";
+      const text = /text\/|html|xml/i.test(ct) || ct === "" ? await readCapped(res, MAX_BODY) : "";
+      return { status: res.status, text, url: cur };
+    }
+    throw new Error("too many redirects");
+  };
+}
+export const defaultHttp: HttpGet = createHttp();
 
 // --- domain helpers ---------------------------------------------------------
 const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "ac", "edu"]);
@@ -65,13 +135,11 @@ function emailDomainOk(emailDomain: string, site: string): boolean {
   return site.endsWith("." + emailDomain) && registrable(emailDomain) === emailDomain;
 }
 
-/** When no company site is known, require the email domain's brand label to match the company name. */
-function domainLooksLikeCompany(emailDomain: string, company: string): boolean {
-  if (SHARED_HOSTS.has(registrable(emailDomain)) || FREE_MAIL.has(emailDomain)) return false;
-  const label = registrable(emailDomain).split(".")[0].replace(/[^a-z0-9]/g, "");
-  const compact = normCompany(company).replace(/ /g, "");
-  if (label.length < 4 || compact.length < 4) return false;
-  return label === compact || compact.includes(label) || label.includes(compact);
+/** A company URL is only trusted if its brand label equals the normalized company name. */
+export function siteMatchesCompany(site: string, company: string): boolean {
+  const label = registrable(site).split(".")[0].replace(/[^a-z0-9]/g, "");
+  const compact = normCompany(company).replace(/[^a-z0-9]/g, "");
+  return label.length >= 3 && label === compact;
 }
 
 export function isRoleAddress(email: string): boolean {
@@ -118,10 +186,8 @@ export function robotsAllows(robots: string, path: string): boolean {
 }
 
 // --- DB cache ---------------------------------------------------------------
-export function ensureCompany(db: DB, name: string, url?: string | null): void {
-  const host = url ? siteHost(url) : null;
-  db.prepare("INSERT OR IGNORE INTO companies(name, name_norm, domain, created_at) VALUES (?,?,?,?)").run(name, normCompany(name), host, now());
-  if (host) db.prepare("UPDATE companies SET domain = ? WHERE name_norm = ? AND (domain IS NULL OR domain = '')").run(host, normCompany(name));
+export function ensureCompany(db: DB, name: string): void {
+  db.prepare("INSERT OR IGNORE INTO companies(name, name_norm, created_at) VALUES (?,?,?)").run(name, normCompany(name), now());
 }
 
 export interface DiscoverInput { company: string; companyUrl?: string | null; jobDescription?: string | null; jobUrl?: string | null }
@@ -134,30 +200,31 @@ export interface DiscoverResult { email: string; sourceUrl: string }
 export async function findPublicHiringEmail(input: DiscoverInput, http: HttpGet = defaultHttp, db: DB = getDb()): Promise<DiscoverResult | null> {
   const norm = normCompany(input.company);
   if (!norm) return null;
-  ensureCompany(db, input.company, input.companyUrl);
+  ensureCompany(db, input.company);
+  // Without a verified company site there is nothing to trust: never use cached data or job-text addresses.
+  const site = input.companyUrl ? siteHost(input.companyUrl) : null;
+  if (!site || !siteMatchesCompany(site, input.company)) return null;
   const row = db.prepare("SELECT public_email, email_source_url, email_checked_at, domain FROM companies WHERE name_norm = ?").get(norm) as
     | { public_email: string | null; email_source_url: string | null; email_checked_at: string | null; domain: string | null }
     | undefined;
-  if (row?.email_checked_at && Date.now() - Date.parse(row.email_checked_at) < RECHECK_DAYS * 86_400_000) {
+  // Cache is keyed by (name_norm, domain): another site for the same name never reuses it.
+  if (row?.domain === site && row.email_checked_at && Date.now() - Date.parse(row.email_checked_at) < RECHECK_DAYS * 86_400_000) {
     return row.public_email && row.email_source_url && isRoleAddress(row.public_email) ? { email: row.public_email, sourceUrl: row.email_source_url } : null;
   }
-  const site = (input.companyUrl && siteHost(input.companyUrl)) || row?.domain || null;
   const save = (r: DiscoverResult | null) => {
-    db.prepare("UPDATE companies SET public_email = ?, email_source_url = ?, email_checked_at = ? WHERE name_norm = ?").run(r?.email ?? null, r?.sourceUrl ?? null, now(), norm);
+    db.prepare("UPDATE companies SET domain = ?, public_email = ?, email_source_url = ?, email_checked_at = ? WHERE name_norm = ?").run(site, r?.email ?? null, r?.sourceUrl ?? null, now(), norm);
     return r;
   };
   const accept = (email: string): boolean => {
     if (!isRoleAddress(email)) return false;
     const d = email.split("@")[1];
-    return site ? emailDomainOk(d, site) : domainLooksLikeCompany(d, input.company);
+    return emailDomainOk(d, site);
   };
 
   // 1. Job description text (only if the address belongs to the company's own domain)
   for (const e of extractEmails(input.jobDescription ?? "")) {
-    if (accept(e)) return save({ email: e, sourceUrl: input.jobUrl || (site ? `https://${site}/` : "job-description") });
+    if (accept(e)) return save({ email: e, sourceUrl: input.jobUrl || `https://${site}/` });
   }
-  if (!site) return save(null);
-
   // 2. Company's own pages, robots.txt respected, hard request budget
   const base = `https://${site}`;
   let used = 0;

@@ -1,5 +1,6 @@
 // Interactive Telegram setup for the dedicated Job Hunter bot. Never prints the token.
 import { spawnSync } from "node:child_process";
+import { randomInt } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { CHAT_SERVICE, TOKEN_SERVICE, getTelegramSecrets, sendTelegram, telegramApi, escapeHtml } from "../src/notify/telegram.js";
 import { currentUser, readKeychain } from "../src/mail/secrets.js";
@@ -17,16 +18,17 @@ function store(service: string, withPrompt: boolean, value?: string): boolean {
 
 async function main() {
   let secrets = getTelegramSecrets();
-  if (secrets) {
+  const rebind = process.argv.includes("--rebind"); // re-bind the chat id (always requires the one-time code)
+  if (secrets && !rebind) {
     console.log("Token və chat id Keychain-də artıq var. / Token and chat id already in Keychain.");
   } else {
     console.log(`
 Telegram qurulumu (Job Hunter üçün ayrıca bot)
 1) Telegram-da @BotFather-ə yaz: /newbot -> ad və username ver -> token al.
 2) Token-i Keychain-ə yaz. İki yol:
-   a) ${"bin/secret (agent-company repo) set JOBHUNTER_TG_TOKEN"}
-   b) bu skript özü soruşacaq (yazdığın görünməyəcək).
-3) Yaratdığın bota Telegram-da /start yaz.
+   a) agent-company repo-sunda: bin/secret set JOBHUNTER_TG_TOKEN
+   b) bu skript özü Keychain sorğusu ilə soruşacaq (yazdığın görünməyəcək).
+3) Skript bir dəfəlik 6 rəqəmli kod göstərəcək; onu botuna "/start <kod>" kimi yaz.
 (Tədqiqat botundan istifadə olunmur, yalnız bu ayrıca bot.)
 `);
     if (!readKeychain(TOKEN_SERVICE, user)) {
@@ -36,7 +38,9 @@ Telegram qurulumu (Job Hunter üçün ayrıca bot)
     const token = readKeychain(TOKEN_SERVICE, user);
     if (!token) { console.log("FAIL: token tapılmadı"); rl.close(); process.exit(1); }
 
-    await ask("Botuna /start yazdın? Enter bas, sonra 60 saniyə gözləyirəm... ");
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    console.log(`Birdəfəlik kod: ${code}`);
+    await ask("Botuna Telegram-da \"/start <kod>\" (və ya yalnız kodu) yaz, sonra Enter bas. 60 saniyə gözləyirəm... ");
     let found: { id: number; label: string; offset: number } | null = null;
     const deadline = Date.now() + 60_000;
     let offset = 0;
@@ -47,7 +51,8 @@ Telegram qurulumu (Job Hunter üçün ayrıca bot)
         for (const u of ups) {
           offset = u.update_id + 1;
           const m = u.message;
-          if (m?.chat?.type === "private" && typeof m.chat.id === "number") {
+          const txt = (m as { text?: string } | undefined)?.text?.trim();
+          if (m?.chat?.type === "private" && typeof m.chat.id === "number" && (txt === `/start ${code}` || txt === code)) {
             found = { id: m.chat.id, label: `${m.from?.first_name ?? ""} ${m.from?.username ? "@" + m.from.username : ""}`.trim(), offset };
             break;
           }

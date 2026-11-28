@@ -66,10 +66,29 @@ describe("findPublicHiringEmail", () => {
     expect(ok).toEqual({ email: "hiring@initech.example", sourceUrl: "https://boards.example/1" });
     expect(urls).toHaveLength(0);
   });
-  it("without a company site, description address must match the company name", async () => {
-    const { http } = site({});
-    expect(await findPublicHiringEmail({ company: "Umbrella Corp", jobDescription: "mail jobs@totally-other.example" }, http, db)).toBeNull();
-    expect((await findPublicHiringEmail({ company: "Wayne Enterprises", jobDescription: "mail careers@wayneenterprises.example" }, http, db))?.email).toBe("careers@wayneenterprises.example");
+  it("PoC 1: no verified company site => null, even for a look-alike domain in the job text", async () => {
+    const { http, urls } = site({});
+    expect(await findPublicHiringEmail({ company: "Stripe", jobDescription: "mail careers@stripe-hiring.example" }, http, db)).toBeNull();
+    expect(await findPublicHiringEmail({ company: "Stripe", companyUrl: "https://stripe-hiring.example", jobDescription: "mail careers@stripe-hiring.example" }, http, db)).toBeNull();
+    expect(urls).toHaveLength(0);
+    expect(db.prepare("SELECT public_email FROM companies WHERE name_norm='stripe'").get()).toMatchObject({ public_email: null });
+  });
+  it("PoC 2: a fake post's companyUrl cannot poison the cache for the real site", async () => {
+    const fake = site({ "/careers": "careers@globex-careers.example" });
+    expect(await findPublicHiringEmail({ company: "Globex", companyUrl: "https://globex-careers.example" }, fake.http, db)).toBeNull();
+    const real = site({ "/careers": "jobs@globex.example" });
+    expect((await findPublicHiringEmail({ company: "Globex", companyUrl: "https://globex.example" }, real.http, db))?.email).toBe("jobs@globex.example");
+    // and the other way round: cached real result is not reused for another domain
+    const again = site({});
+    expect(await findPublicHiringEmail({ company: "Globex", companyUrl: "https://www.globex.example/x" }, again.http, db)).toMatchObject({ email: "jobs@globex.example" });
+    expect(again.urls).toHaveLength(0);
+    expect(await findPublicHiringEmail({ company: "Globex", companyUrl: "https://globex-careers.example" }, again.http, db)).toBeNull();
+  });
+  it("company site label must equal the normalized company name", async () => {
+    const { http } = site({ "/careers": "jobs@acmehq.example" });
+    expect(await findPublicHiringEmail({ company: "Acme", companyUrl: "https://acmehq.example" }, http, db)).toBeNull();
+    const w = site({ "/careers": "careers@wayneenterprises.example" });
+    expect((await findPublicHiringEmail({ company: "Wayne Enterprises", companyUrl: "https://wayneenterprises.example" }, w.http, db))?.email).toBe("careers@wayneenterprises.example");
   });
   it("respects robots.txt and the request budget", async () => {
     const { http, urls } = site({ "/careers": "jobs@acme.example", "/jobs": "jobs@acme.example" }, "User-agent: *\nDisallow: /careers\nDisallow: /jobs");

@@ -60,6 +60,12 @@ describe("processInbox", () => {
     expect(l.calls).toHaveLength(0);
     expect(r.byClass.unlinked).toBe(1);
     expect(row("SELECT COUNT(*) n FROM suppression").n).toBe(0);
+    // privacy: only a hash of the id is kept, nothing personal
+    const stored = row("SELECT message_id, from_addr, from_domain, subject, snippet, classification FROM emails");
+    expect(stored.message_id).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(stored).toMatchObject({ from_addr: "", from_domain: "", subject: "", snippet: "", classification: null });
+    // and it is still deduped
+    expect((await processInbox(db, l, { fetcher: async () => [mail({ messageId: "<n1>", from: "news@random.example", fromDomain: "random.example" })] })).processed).toBe(0);
   });
   it("bounce marks outreach bounced and suppresses the address", async () => {
     const { out } = seed();

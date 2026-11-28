@@ -139,13 +139,14 @@ export function createApp(deps: ServerDeps): Hono {
 
   const appRow = (r: Record<string, any>): ApplicationRow => ({
     id: r.id, jobId: r.job_id, title: r.title ?? r.role_norm, company: r.company ?? r.company_norm, location: r.location ?? "", method: r.method, status: r.status, dryRun: !!r.dry_run,
-    needsReason: r.needs_reason ?? r.error ?? null, url: r.url ?? null, applyUrl: r.apply_url ?? null, score: r.score ?? null, coverLetter: r.cover_letter, screenshots: JSON.parse(r.screenshots_json || "[]"),
+    needsReason: r.needs_reason ?? r.error ?? (r.status === "unconfirmed" ? "submitted but no confirmation seen: check your email / the screenshot" : null), url: r.url ?? null, applyUrl: r.apply_url ?? null, score: r.score ?? null, coverLetter: r.cover_letter, screenshots: JSON.parse(r.screenshots_json || "[]"),
     createdAt: r.created_at, submittedAt: r.submitted_at, outcome: r.outcome,
   });
   const APP_SQL = "SELECT a.*, j.title, j.company, j.location, j.url, j.apply_url, j.score FROM applications a LEFT JOIN jobs j ON j.id = a.job_id";
 
   app.get("/api/applications", (c) => {
     const st = (c.req.query("status") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (st.includes("needs_founder") && !st.includes("unconfirmed")) st.push("unconfirmed"); // clicked submit, no confirmation seen
     const w = st.length ? `WHERE a.status IN (${st.map(() => "?").join(",")})` : "";
     const total = (db.prepare(`SELECT COUNT(*) n FROM applications a ${w}`).get(...st) as { n: number }).n;
     const rows = db.prepare(`${APP_SQL} ${w} ORDER BY a.id DESC LIMIT ? OFFSET ?`).all(...st, int(c.req.query("limit"), 100, 500), int(c.req.query("offset"), 0, 1e9)) as Record<string, any>[];
