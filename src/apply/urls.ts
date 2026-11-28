@@ -5,6 +5,26 @@ export function isLoopback(u: URL): boolean {
   return u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]";
 }
 
+/** Loopback form URLs are honoured only in tests (JOB_HUNTER_TEST_LOOPBACK=1). */
+export const loopbackAllowed = (): boolean => process.env.JOB_HUNTER_TEST_LOOPBACK === "1";
+
+const HOST_ALLOW: Record<string, RegExp> = {
+  greenhouse: /(^|\.)greenhouse\.io$/,
+  lever: /^jobs(\.eu)?\.lever\.co$/,
+  ashby: /^jobs\.ashbyhq\.com$/,
+  workable: /^apply\.workable\.com$/,
+};
+
+/** True when the URL is on the ATS's own host (or loopback while testing). http(s) only. */
+export function isAllowedAtsUrl(ats: string | null | undefined, raw: string): boolean {
+  let u: URL;
+  try { u = new URL(raw); } catch { return false; }
+  if (u.protocol === "about:" ) return true;
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLoopback(u) && loopbackAllowed())) return false;
+  if (isLoopback(u)) return loopbackAllowed();
+  return !!ats && !!HOST_ALLOW[ats] && HOST_ALLOW[ats].test(u.hostname);
+}
+
 function parse(s: string | null | undefined): URL | null {
   if (!s) return null;
   try {
@@ -57,7 +77,7 @@ function workable(job: ApplyJob, u: URL | null): string | null {
  */
 export function resolveFormUrl(job: ApplyJob): string | null {
   const ap = parse(job.applyUrl);
-  if (ap && isLoopback(ap)) return ap.toString();
+  if (ap && isLoopback(ap)) return loopbackAllowed() && job.ats ? ap.toString() : null;
   const candidates = [ap, parse(job.url)];
   for (const c of candidates) {
     const out = job.ats === "greenhouse" ? greenhouse(job, c)

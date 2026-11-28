@@ -6,6 +6,7 @@ import type { AtsKind } from "../types.js";
 import { assertNotHalted, isHalted, KilledError } from "../core/killswitch.js";
 import { log } from "../core/log.js";
 import { launchBrowser, newApplicationContext, screenshot } from "./browser.js";
+import { isAllowedAtsUrl } from "./urls.js";
 import { BLOCKER_SCRIPT, SCAN_SCRIPT, STATE_SCRIPT } from "./pageScripts.js";
 import { describeAnswer, isPlaceholderOption, resolveQuestion, type Answer, type Question, type QuestionKind } from "./questions.js";
 import type { ApplyInput, ApplyResult } from "./types.js";
@@ -133,6 +134,7 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
   const jobId = input.job.id;
   const tmp = mkdtempSync(join(tmpdir(), "jh-apply-"));
   let browser;
+  let clicked = false;
   const shot = async (page: Page, step: string) => {
     const p = await screenshot(page, input.screenshotDir, jobId, step);
     if (p) result.screenshots.push(p);
@@ -150,14 +152,34 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
 
     browser = await launchBrowser({ headless: input.headless ?? true, channel: input.browserChannel });
     const ctx = await newApplicationContext(browser, timeout);
+    let blockedHost: string | null = null;
+    // Abort any top-level navigation that leaves the ATS host (redirects included).
+    await ctx.route("**/*", async (route) => {
+      const req = route.request();
+      if (req.isNavigationRequest() && req.frame() === page.mainFrame() && !isAllowedAtsUrl(spec.ats, req.url())) {
+        try { blockedHost = new URL(req.url()).hostname; } catch { blockedHost = "unknown"; }
+        await route.abort("blockedbyclient");
+        return;
+      }
+      await route.continue();
+    });
     const page = await ctx.newPage();
+    // Redirect hops are not routable in Chromium, but they do emit request events: record them too.
+    page.on("request", (req) => {
+      if (req.isNavigationRequest() && req.frame() === page.mainFrame() && !isAllowedAtsUrl(spec.ats, req.url())) {
+        try { blockedHost ??= new URL(req.url()).hostname; } catch { blockedHost ??= "unknown"; }
+      }
+    });
+    const offHost = (): ApplyResult => finish("needs_founder", `redirected off ATS host${blockedHost ? ` (${blockedHost})` : ""}`);
 
     try {
       await page.goto(formUrl, { waitUntil: "domcontentloaded" });
       await page.waitForLoadState("load", { timeout: Math.min(timeout, 15_000) }).catch(() => undefined);
     } catch (e) {
+      if (blockedHost) { return offHost(); }
       return finish("failed", `could not open form: ${String((e as Error).message).split("\n")[0].slice(0, 120)}`);
     }
+    if (blockedHost || !isAllowedAtsUrl(spec.ats, page.url())) return offHost();
     await dismissCookieBanner(page);
     if (spec.prepare) { try { await spec.prepare(page); } catch (e) { log.warn("apply: prepare failed", { err: String(e).slice(0, 100) }); } }
 
@@ -270,7 +292,9 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
       throw e;
     }
 
+    if (blockedHost || !isAllowedAtsUrl(spec.ats, page.url())) return offHost();
     const urlBefore = page.url();
+    clicked = true;
     await submitBtn.click();
 
     // wait for a confirmation signal; never retry the click
@@ -288,13 +312,15 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
         await shot(page, "confirmation");
         return finish("submitted");
       }
+      if (blockedHost) { await shot(page, "off-host"); return finish("unconfirmed", `navigation left the ATS host (${blockedHost}) after submit; unconfirmed, do not retry`); }
       const after = await blockers(page);
       if (after.captcha) { await shot(page, "captcha-after-submit"); return finish("needs_founder", `${after.captcha} appeared after submit: submission not confirmed`); }
       lastInvalid = st.invalid;
     }
     await shot(page, "no-confirmation");
-    return finish("failed", `no confirmation after submit${lastInvalid.length ? `; page shows: ${lastInvalid.join(" | ").slice(0, 250)}` : ""}`);
+    return finish("unconfirmed", `submit clicked but no confirmation detected (may or may not have been sent; do not retry)${lastInvalid.length ? `; page shows: ${lastInvalid.join(" | ").slice(0, 250)}` : ""}`);
   } catch (e) {
+    if (clicked) return finish("unconfirmed", `error after submit click: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160)}`);
     return finish("failed", `unexpected error: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)}`);
   } finally {
     try { await browser?.close(); } catch { /* ignore */ }

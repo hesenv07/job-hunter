@@ -69,8 +69,15 @@ export async function startFixtureServer(): Promise<FixtureServer> {
         parsed = { fields: f, files: [] };
       }
       submissions.push({ path: url.pathname, ...parsed });
+      const form = '<form id="application-form"><p role="alert">Something went wrong. Please review your application.</p></form>';
+      if (url.pathname.endsWith("-noconfirm")) { res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><body>${form}</body>`); return; }
+      if (url.pathname.endsWith("-captchaafter")) { res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><body>${form}<div class="g-recaptcha" data-sitekey="x" style="height:80px">verify</div></body>`); return; }
       res.writeHead(303, { location: `/${ats}/confirmation.html` });
       res.end();
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/greenhouse/redirect.html") {
+      res.writeHead(302, { location: "http://evil.example.test/steal" }).end();
       return;
     }
     if (req.method === "GET") {

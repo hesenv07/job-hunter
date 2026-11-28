@@ -278,14 +278,14 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     const t = now();
     insApp.run(r.id, r.company_norm, r.role_norm, cv.versionId, runId, res.status, dryRun ? 1 : 0, letter, JSON.stringify(res.answers ?? {}),
       JSON.stringify((res.screenshots ?? []).map((p: string) => p.split("/").pop())), res.status === "needs_founder" ? res.reason ?? null : null,
-      res.status === "failed" ? res.reason ?? null : null, t, res.status === "submitted" || res.status === "dry_run" || (res.status as string) === "unconfirmed" ? t : null, t);
-    const jobStatus = res.status === "submitted" || (res.status as string) === "unconfirmed" ? "applied" : res.status === "needs_founder" ? "needs_founder" : res.status === "dry_run" ? "scored" : "skipped";
+      res.status === "failed" ? res.reason ?? null : null, t, res.status === "submitted" || res.status === "dry_run" || res.status === "unconfirmed" ? t : null, t);
+    const jobStatus = res.status === "submitted" || res.status === "unconfirmed" ? "applied" : res.status === "needs_founder" ? "needs_founder" : res.status === "dry_run" ? "scored" : "skipped";
     db.prepare("UPDATE jobs SET status = ? WHERE id = ?").run(jobStatus, r.id);
     if (res.status === "submitted") { stats.applied++; db.prepare("UPDATE companies SET last_applied_at = ? WHERE name_norm = ?").run(t, r.company_norm); }
     if (res.status === "dry_run") stats.dryRunApplied++;
     if (res.status === "needs_founder") stats.needsFounder++;
     if (res.status === "failed") stats.failed++;
-    if ((res.status as string) === "unconfirmed") stats.needsFounder++;
+    if (res.status === "unconfirmed") stats.needsFounder++;
     audit(db, `apply.${res.status}`, { runId, dryRun, target: `${r.company} — ${r.title}`, detail: { jobId: r.id, reason: res.reason ?? null, formUrl: res.formUrl } });
   }
   void kvGet;

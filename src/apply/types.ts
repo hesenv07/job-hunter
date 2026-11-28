@@ -26,7 +26,11 @@ export interface ApplyInput {
   timeoutMs?: number;
 }
 
-export type ApplyStatus = "submitted" | "dry_run" | "needs_founder" | "failed";
+/**
+ * "unconfirmed": the submit button WAS clicked but no confirmation was detected. The application may or
+ * may not have been sent: callers must treat it like submitted for dedupe/caps and never retry automatically.
+ */
+export type ApplyStatus = "submitted" | "unconfirmed" | "dry_run" | "needs_founder" | "failed";
 
 export interface ApplyResult {
   status: ApplyStatus;

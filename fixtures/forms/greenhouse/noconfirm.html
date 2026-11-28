@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Job Application for Senior Engineer at Acme (fixture)</title>
+<style>body{font-family:sans-serif;max-width:720px;margin:2rem auto}.field{margin:1rem 0}label{display:block;font-weight:600}</style></head>
+<body>
+<h1>Senior Engineer</h1><p>Acme Corp - Remote (fixture copy of a Greenhouse board form)</p>
+<form id="application-form" method="post" action="/submit/greenhouse-noconfirm" enctype="multipart/form-data">
+  <div id="main_fields">
+    <div class="field"><label for="first_name">First Name <span class="asterisk">*</span></label><input id="first_name" name="job_application[first_name]" type="text" required></div>
+    <div class="field"><label for="last_name">Last Name <span class="asterisk">*</span></label><input id="last_name" name="job_application[last_name]" type="text" required></div>
+    <div class="field"><label for="email">Email <span class="asterisk">*</span></label><input id="email" name="job_application[email]" type="email" required></div>
+    <div class="field"><label for="phone">Phone</label><input id="phone" name="job_application[phone]" type="tel"></div>
+    <div class="field"><label for="resume">Resume/CV <span class="asterisk">*</span></label><input id="resume" name="job_application[resume]" type="file" accept=".pdf,.doc,.docx,.txt,.rtf" required></div>
+    <div class="field"><label for="cover_letter_text">Cover Letter</label><textarea id="cover_letter_text" name="job_application[cover_letter_text]" maxlength="5000"></textarea></div>
+  </div>
+  <div id="custom_fields">
+    <div class="field"><label for="question_1001">LinkedIn Profile <span class="asterisk">*</span></label><input id="question_1001" name="job_application[answers][question_1001]" type="text" required></div>
+    <div class="field"><label for="question_1002">Are you legally authorized to work in the United States? <span class="asterisk">*</span></label>
+      <select id="question_1002" name="job_application[answers][question_1002]" required><option value="">Please select</option><option value="1">Yes</option><option value="0">No</option></select></div>
+    <div class="field"><fieldset><legend>Will you now or in the future require sponsorship for employment visa status? *</legend>
+      <label for="sp_yes"><input type="radio" id="sp_yes" name="job_application[answers][question_1003]" value="1" required> Yes</label>
+      <label for="sp_no"><input type="radio" id="sp_no" name="job_application[answers][question_1003]" value="0"> No</label></fieldset></div>
+    <div class="field"><label for="question_1004">How did you hear about this job?</label>
+      <select id="question_1004" name="job_application[answers][question_1004]"><option value="">Please select</option><option>LinkedIn</option><option>Referral</option><option>Job board</option><option>Other</option></select></div>
+    <div class="field"><label for="question_1005">Are you willing to relocate?</label>
+      <select id="question_1005" name="job_application[answers][question_1005]"><option value="">Please select</option><option>Yes</option><option>No</option></select></div>
+    <div class="field"><label><input type="checkbox" name="job_application[answers][question_1006]" value="1" id="privacy"> I consent to the processing of my personal data for this application (privacy policy)</label></div>
+    <div class="field"><label><input type="checkbox" name="job_application[answers][question_1007]" value="1" id="marketing"> Keep me updated about future opportunities and company news</label></div>
+  </div>
+  <div id="eeoc_fields">
+    <h3>Voluntary Self-Identification</h3>
+    <div class="field"><label for="gender">Gender</label><select id="gender" name="job_application[gender]"><option value="">Please select</option><option value="1">Male</option><option value="2">Female</option><option value="3">Decline To Self Identify</option></select></div>
+    <div class="field"><label for="race">Race</label><select id="race" name="job_application[race]"><option value="">Please select</option><option value="1">Asian</option><option value="2">White</option><option value="3">Decline To Self Identify</option></select></div>
+    <div class="field"><label for="veteran">Veteran Status</label><select id="veteran" name="job_application[veteran_status]"><option value="">Please select</option><option value="1">I am not a protected veteran</option><option value="2">I don't wish to answer</option></select></div>
+    <div class="field"><label for="disability">Disability Status</label><select id="disability" name="job_application[disability_status]"><option value="">Please select</option><option value="1">Yes, I have a disability</option><option value="2">I do not want to answer</option></select></div>
+  </div>
+  
+  <button type="submit" class="btn" id="submit_app">Submit application</button>
+</form></body></html>

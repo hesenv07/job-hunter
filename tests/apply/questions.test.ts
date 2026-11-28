@@ -134,3 +134,40 @@ describe("LLM mapper cannot produce free text", () => {
     expect(llm.calls.length).toBe(0);
   });
 });
+
+describe("regressions from read-only probes of live forms", () => {
+  const tq = (label: string, kind: Question["kind"] = "text", options?: string[]): Question => ({ label, kind, required: true, options });
+  it("long questions that merely mention 'mobile'/'email' are not identity fields", async () => {
+    expect(await answerQuestion(tq("Please rank the following roles in order of preference: Associate Software Engineer, Associate Software Engineer - Mobile"), ctx())).toBeNull();
+    expect(await answerQuestion(tq("I understand that next steps will be sent via email and I have marked the sender address as safe", "checkbox"), ctx())).not.toEqual({ kind: "text", value: "jane.doe@example.com" });
+  });
+  it("'Why <Company>?' and 'what made you curious' get the cover letter", async () => {
+    expect(await answerQuestion(tq("Why Railway?", "textarea"), ctx())).toEqual({ kind: "text", value: "My cover letter." });
+    expect(await answerQuestion(tq("What about Modash or this role made you curious enough to apply?", "textarea"), ctx())).toEqual({ kind: "text", value: "My cover letter." });
+  });
+  it("never agrees to arbitration agreements", async () => {
+    expect(await answerQuestion(tq("Agreement to Arbitrate", "checkbox"), ctx())).not.toEqual({ kind: "check", checked: true });
+  });
+});
+
+describe("commitment-style checkboxes are left to the founder", () => {
+  const cb = (label: string, f = FACTS) => answerQuestion({ label, kind: "checkbox", required: true }, { facts: f, coverLetter: "x" });
+  it("never ticks certify / terms / background check / cost boxes", async () => {
+    for (const l of [
+      "I certify that all information is true",
+      "I agree to the Terms of Service",
+      "I agree to a background check at my own cost",
+      "I acknowledge the non-compete clause",
+      "I agree to the terms and the privacy policy",
+    ]) expect(await cb(l), l).not.toEqual({ kind: "check", checked: true });
+  });
+  it("still ticks pure privacy / data-processing consent", async () => {
+    expect(await cb("I agree to the Privacy Policy")).toEqual({ kind: "check", checked: true });
+    expect(await cb("I consent to the processing of my personal data for this application")).toEqual({ kind: "check", checked: true });
+  });
+  it("an explicit facts.answers entry can allow a non-legal commitment, but never legal terms", async () => {
+    const f = { ...FACTS, answers: { "information is true": "yes", "arbitration": "yes" } };
+    expect(await cb("I confirm the information is true", f)).toEqual({ kind: "check", checked: true });
+    expect(await cb("I agree to binding arbitration", f)).toBeNull();
+  });
+});

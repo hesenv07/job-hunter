@@ -176,8 +176,12 @@ function build(q: Question, f: Fact): Answer | null {
 
 // ---------------------------------------------------------------- rules
 const MARKETING = /market|newsletter|subscribe|promotion|special offers?|\bsms\b|text messages?|whatsapp|\bevents?\b|webinar|talent (community|network|pool)|future (opportunit|role|position|job|opening)|other (opportunit|role|position|job|opening)|keep me (updated|informed|posted)|stay (in touch|connected|updated)|contact me (about|regarding|for) (other|future)|third part(y|ies)|\bpartners?\b|\bpaid\b|\bfees?\b|purchase|payment|premium|pay for|upgrade|credit card|keep (my|your) (application|resume|cv|details|information) on file/;
-const DATA_CONSENT = /privacy|data (processing|protection|privacy)|personal (data|information)|gdpr|consent|\bagree|acknowledge|\bterms\b|policy|i have read|i understand|certify|accurate|true and (correct|complete)|process(ing)? (of )?my|recruitment (process|purposes)|truthful/;
-const COVER_RE = /cover letter|why (do you|would you|are you|us\b|this|our|work|join)|motivation|motivated|additional information|anything else|tell us (more )?about (yourself|you)|introduce yourself|message (to|for) (the )?(hiring|team|recruiter)|what (interests|excites|attracts) you|a bit about yourself|\babout you\b|\bnotes?\b|comments?\b|why.*(interested|apply)/;
+// Only privacy / data-processing-for-this-application boxes may be auto-ticked.
+const DATA_CONSENT = /privacy|data (processing|protection|privacy)|personal (data|information)|gdpr|process(ing)? (of )?my (personal )?(data|information)|recruitment (process|purposes)/;
+// Anything else that smells like a commitment is left to the founder (unless facts.answers says so).
+const RISKY_COMMIT = /\bterms\b|arbitrat|certif|background|non[- ]?compete|\bcosts?\b|\bfees?\b|\bagree(s|ment)?\b|acknowledge|\bunderstand|truthful|accurate/;
+const LEGAL_TERMS = /arbitrat|waive|waiver|class action|binding agreement|terms of (service|use)|non[- ]?compete|non[- ]?disclosure|\bnda\b|non[- ]?solicit|indemnif|liabilit|\bfee\b|\bfees\b|payment|pay (a|the|for)|purchase|subscription|contract(ual)? terms|employment agreement/;
+const COVER_RE = /^why\b|(made|makes) you (want|curious|interested|apply)|want to (work|join) (at|with|us)|cover letter|why (do you|would you|are you|us\b|this|our|work|join)|motivation|motivated|additional information|anything else|tell us (more )?about (yourself|you)|introduce yourself|message (to|for) (the )?(hiring|team|recruiter)|what (interests|excites|attracts) you|a bit about yourself|\babout you\b|\bnotes?\b|comments?\b|why.*(interested|apply)/;
 const EEO_RE = /\b(gender|sex)\b|\brace\b|ethnic|hispanic|latino|veteran|military|disabilit|sexual orientation|transgender|lgbt|protected (class|veteran)|demographic|self identif|\bsexuality\b/;
 const AUTH_PHRASE = /authori[sz]ed|authori[sz]ation|eligible to work|legally (able|entitled|permitted|allowed|work)|right to work|work permit|permission to work|allowed to work|legal right/;
 const WITHOUT_SPONSOR = /without (the need for |requiring |needing |any )?(visa )?sponsor|no (visa )?sponsorship (needed|required)/;
@@ -192,8 +196,8 @@ const RULES: Rule[] = [
   { name: "first_name", test: (n) => /\bfirst name\b|\bgiven name\b|\bfirstname\b|^first$|preferred (first )?name|\bforename\b/.test(n), resolve: (f) => str("first_name", f.first_name) },
   { name: "last_name", test: (n) => /\blast name\b|\bfamily name\b|\bsurname\b|\blastname\b|^last$/.test(n), resolve: (f) => str("last_name", f.last_name) },
   { name: "full_name", test: (n) => /^(your |full |legal |candidate )?name$|\bfull name\b|\blegal name\b|^your name\b|\bfullname\b/.test(n), resolve: (f) => str("full_name", f.full_name) },
-  { name: "email", test: (n) => /\be ?mail\b/.test(n), resolve: (f) => str("email", f.email) },
-  { name: "phone", test: (n) => /\bphone\b|\bmobile\b|\btelephone\b|\bcell\b/.test(n), resolve: (f) => str("phone", f.phone) },
+  { name: "email", test: (n, q) => /\be ?mail\b/.test(n) && n.length <= 40 && q.kind !== "checkbox", resolve: (f) => str("email", f.email) },
+  { name: "phone", test: (n, q) => /\bphone\b|\bmobile\b|\btelephone\b|\bcell\b/.test(n) && n.length <= 40 && q.kind !== "checkbox", resolve: (f) => str("phone", f.phone) },
   { name: "linkedin", test: (n) => /linkedin/.test(n), resolve: (f) => str("linkedin", f.linkedin) },
   { name: "github", test: (n) => /github/.test(n), resolve: (f) => str("github", f.github) },
   { name: "portfolio", test: (n) => /portfolio/.test(n), resolve: (f) => str("portfolio", f.portfolio ?? f.website) },
@@ -300,9 +304,18 @@ function resolveRules(q: Question, ctx: AnswerContext): { answer: Answer | null;
       : { answer: build(q, { key: "policy:no-marketing", bool: false }), matched: true, factKey: "policy:no-marketing" };
   }
 
+  // Legal terms beyond submitting an application (arbitration, waivers, NDAs, fees, contracts)
+  // are never accepted automatically, not even via facts.answers: the founder decides.
+  if (labelN && LEGAL_TERMS.test(labelN)) return { answer: null, matched: true, factKey: "policy:legal-terms-founder" };
+
   // founder-approved answers win over rules
   const ans = findAnswersFact(ctx.facts, [labelN]);
   if (ans) return { answer: build(q, ans), factKey: ans.key, matched: true };
+
+  // Commitment-style checkbox that is not purely a privacy/data-processing consent: founder decides.
+  if (q.kind === "checkbox" && labelN && RISKY_COMMIT.test(labelN) && !(DATA_CONSENT.test(labelN) && !/\bterms\b|arbitrat|certif|background|non[- ]?compete|\bcosts?\b|\bfees?\b/.test(labelN))) {
+    return { answer: null, matched: true, factKey: "policy:commitment-founder" };
+  }
 
   for (const t of textsToTry) {
     // free-text cover letter / why us

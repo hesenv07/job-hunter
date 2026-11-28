@@ -166,6 +166,50 @@ describe("safety", () => {
   });
 });
 
+describe("post-submit and navigation guards", () => {
+  it("no confirmation after clicking submit -> unconfirmed (not failed)", async () => {
+    const before = srv.submissions.length;
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "noconfirm"), 10), { timeoutMs: 2500 }));
+    expect(res.status).toBe("unconfirmed");
+    expect(res.reason).toMatch(/do not retry/);
+    expect(srv.submissions.length).toBe(before + 1); // exactly one POST, never retried
+  });
+
+  it("CAPTCHA appearing after submit -> needs_founder", async () => {
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "captcha-after"), 11), { timeoutMs: 4000 }));
+    expect(res.status).toBe("needs_founder");
+    expect(res.reason).toMatch(/after submit/);
+  });
+
+  it("redirect off the ATS host -> needs_founder, nothing posted", async () => {
+    const before = srv.submissions.length;
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "redirect"), 12), { timeoutMs: 4000 }));
+    expect(res.status).toBe("needs_founder");
+    expect(res.reason).toMatch(/redirected off ATS host/);
+    expect(srv.submissions.length).toBe(before);
+  });
+
+  it("a legal / background-check / certify checkbox is never auto-ticked", async () => {
+    const before = srv.submissions.length;
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "risky"), 13)));
+    expect(res.status).toBe("needs_founder");
+    expect(res.unanswered.join(" ")).toMatch(/background check/);
+    expect(srv.submissions.length).toBe(before);
+  });
+});
+
+describe("loopback is test-only", () => {
+  it("a 127.0.0.1 applyUrl is refused without JOB_HUNTER_TEST_LOOPBACK", () => {
+    const job = jobFor("greenhouse", url("greenhouse", "form"));
+    expect(resolveFormUrl(job)).not.toBeNull();
+    process.env.JOB_HUNTER_TEST_LOOPBACK = "0";
+    try {
+      expect(resolveFormUrl(job)).toBeNull();
+      expect(canAutoApply(job)).toBe(false);
+    } finally { process.env.JOB_HUNTER_TEST_LOOPBACK = "1"; }
+  });
+});
+
 describe("resolveFormUrl / canAutoApply", () => {
   const j = (ats: any, applyUrl: string | null, atsCompany: string | null = null, url = applyUrl ?? "https://example.com") =>
     ({ id: 1, title: "t", company: "c", url, applyUrl, ats, atsCompany, description: "" });

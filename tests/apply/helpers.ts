@@ -36,6 +36,7 @@ export const FACTS: ProfileFacts = {
 export function tempEnv(): { dir: string; cv: string; shots: string } {
   const dir = mkdtempSync(join(tmpdir(), "jh-apply-test-"));
   process.env.JOB_HUNTER_DATA = join(dir, "data");
+  process.env.JOB_HUNTER_TEST_LOOPBACK = "1"; // fixtures live on 127.0.0.1
   mkdirSync(process.env.JOB_HUNTER_DATA, { recursive: true });
   const cv = join(dir, "cv.pdf");
   writeFileSync(cv, "%PDF-1.4\n% dummy cv for tests\n");
