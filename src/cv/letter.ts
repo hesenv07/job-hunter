@@ -1,6 +1,7 @@
 import type { CandidateProfile, ProfileFacts } from "../types.js";
 import type { LlmClient } from "../llm/types.js";
 import { untrusted } from "../llm/untrusted.js";
+import { STYLE_RULES, humanize } from "../core/style.js";
 
 const SCHEMA = {
   type: "object",
@@ -13,7 +14,8 @@ const SYSTEM = `You write short, truthful cover letters for job applications.
 Rules: 120-200 words, plain text, no headers/addresses/date, no placeholders like [Company]. Start with "Dear <Company> team," or "Hi <Company> team,".
 Use ONLY facts from the candidate CV text and profile; never invent employers, numbers, skills, degrees, or visa status. Connect 2-3 real CV achievements to the job's needs.
 Mention eligibility plainly when relevant (remote from <location> / open to relocation). End with the candidate's full name.
-No links or email addresses unless they come from the candidate facts.`;
+No links or email addresses unless they come from the candidate facts.
+${STYLE_RULES}`;
 
 function hostPath(u: string): { host: string; path: string } | null {
   try {
@@ -42,6 +44,10 @@ export function sanitizeLetter(text: string, facts: ProfileFacts | null): string
 }
 
 export function fallbackLetter(job: { title: string; company: string }, profile: CandidateProfile, facts: ProfileFacts | null): string {
+  return humanize(rawFallback(job, profile, facts));
+}
+
+function rawFallback(job: { title: string; company: string }, profile: CandidateProfile, facts: ProfileFacts | null): string {
   const name = facts?.full_name || profile.fullName;
   const skills = profile.primarySkills.slice(0, 4).join(", ");
   return `Dear ${job.company} team,
@@ -57,6 +63,16 @@ ${name}`;
 }
 
 export async function writeCoverLetter(
+  llm: LlmClient | null,
+  job: { title: string; company: string; description: string },
+  profile: CandidateProfile,
+  cvText: string,
+  facts: ProfileFacts | null,
+): Promise<string> {
+  return humanize(await draftLetter(llm, job, profile, cvText, facts));
+}
+
+async function draftLetter(
   llm: LlmClient | null,
   job: { title: string; company: string; description: string },
   profile: CandidateProfile,

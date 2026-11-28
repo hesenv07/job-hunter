@@ -110,6 +110,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
         <Toggle label={t("s_remote")} checked={s.remote} onChange={(v) => set("remote", v)} />
         <Toggle label={t("s_relocation")} checked={s.relocation} onChange={(v) => set("relocation", v)} />
         <Num label={t("s_scoreThreshold")} help={t("s_scoreThreshold_help")} value={s.scoreThreshold} max={100} onChange={(v) => set("scoreThreshold", v)} />
+        <Num label={t("s_minMonthlyUsd")} help={t("s_minMonthlyUsd_help")} value={s.minMonthlyUsd} max={100000} onChange={(v) => set("minMonthlyUsd", v)} />
       </Card>
 
       <Card title={t("s_caps")}>

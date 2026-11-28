@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { existsSync } from "node:fs";
 import type { DB } from "../db/index.js";
 import { kvGet, kvSet, now } from "../db/index.js";
@@ -73,7 +74,8 @@ export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ct
   const fromName = ctx.facts.full_name.replace(/["<>\r\n]/g, "");
   const from = `"${fromName}" <${settings.gmailAddress || ctx.facts.email}>`;
   const listUnsub = `<mailto:${settings.gmailAddress || ctx.facts.email}?subject=unsubscribe>`;
-  const attachments = [{ filename: cvFilename(ctx.facts), path: ctx.cvPath, contentType: "application/pdf" }];
+  // Founder rule: the CV goes out byte-identical with its ORIGINAL filename (never renamed or regenerated).
+  const attachments = [{ filename: basename(ctx.cvPath), path: ctx.cvPath, contentType: ctx.cvPath.toLowerCase().endsWith(".pdf") ? "application/pdf" : undefined }];
 
   let planned = 0;       // dry-run rows planned in this run (count against the cap too)
   let sentThisRun = 0;

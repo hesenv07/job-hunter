@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: Settings = {
   remote: true,
   relocation: true,
   scoreThreshold: 70,
+  minMonthlyUsd: 1500,
   caps: {
     applicationsPerDay: 25,
     emailsPerDay: 12,
@@ -46,6 +47,7 @@ export const SettingsSchema = z.object({
   remote: z.boolean(),
   relocation: z.boolean(),
   scoreThreshold: z.number().int().min(0).max(100),
+  minMonthlyUsd: z.number().int().min(0).max(100000),
   caps: z.object({
     applicationsPerDay: z.number().int().min(0).max(100),
     emailsPerDay: z.number().int().min(0).max(50),

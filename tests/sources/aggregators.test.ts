@@ -85,7 +85,7 @@ describe("arbeitnow", () => {
 describe("himalayas", () => {
   it("annualises hourly pay and joins location restrictions", () => {
     const [j] = parseHimalayas(fixtureJson("himalayas.json"));
-    expect(j).toMatchObject({ salaryMin: 124800, salaryMax: 187200, salaryCurrency: "USD", location: "Germany, Poland", relocation: true, remote: true });
+    expect(j).toMatchObject({ salaryMin: 115200, salaryMax: 172800, salaryCurrency: "USD", location: "Germany, Poland", relocation: true, remote: true });
     expect(j.applyUrl).toContain("utm_source=api");
     expect(j.companyUrl).toBe("https://himalayas.app/companies/beispiel-remote");
   });

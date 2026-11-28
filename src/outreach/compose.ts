@@ -1,4 +1,5 @@
 import type { LlmClient } from "../llm/types.js";
+import { STYLE_RULES, humanize } from "../core/style.js";
 import { DATA_RULES, untrusted } from "../llm/untrusted.js";
 import type { CandidateProfile, ProfileFacts } from "../types.js";
 
@@ -121,11 +122,13 @@ Rules:
 - Personalise lightly to the company and role (one concrete, truthful link between role needs and candidate skills).
 - No links, no email addresses, no phone numbers, no signature, no "Best regards", no opt-out line (added automatically).
 - Mention that the CV is attached.
+${STYLE_RULES}
 ${DATA_RULES}
 Return JSON {subject, body}.`;
 
 const SYSTEM_FOLLOWUP = `You write a very short, polite follow-up (one week later) to an earlier cold email that got no reply.
 Rules: plain text, max ${MAX_FOLLOWUP_WORDS - 15} words, reference the earlier email, restate interest once, no pressure, no new claims, no links, no emails, no signature, no opt-out line (added automatically).
+${STYLE_RULES}
 ${DATA_RULES}
 Return JSON {subject, body}.`;
 
@@ -164,7 +167,7 @@ export async function composeOutreach(llm: LlmClient, input: ComposeInput): Prom
   ].join("\n\n");
   const g = await generate(llm, SYSTEM_INITIAL, prompt, input, MAX_WORDS);
   const base = g ?? fallbackInitial(input);
-  return { subject: cleanSubject(base.subject), body: assemble(base.body, input.facts), usedFallback: !g };
+  return { subject: humanize(cleanSubject(base.subject)), body: assemble(humanize(base.body), input.facts), usedFallback: !g };
 }
 
 export interface FollowUpInput extends ComposeInput {
@@ -179,8 +182,8 @@ export async function composeFollowUp(llm: LlmClient, input: FollowUpInput): Pro
     `Earlier email subject: ${input.original.subject.slice(0, 120)}`,
   ].join("\n\n");
   const g = await generate(llm, SYSTEM_FOLLOWUP, prompt, input, MAX_FOLLOWUP_WORDS);
-  const fallbackBody = `Hello ${input.company} team,\n\nJust a brief follow-up on my earlier email${input.job ? ` about the ${input.job.title} role` : ""}. I'm still very interested and happy to share anything else that helps.`;
+  const fallbackBody = `Hello ${input.company} team,\n\nJust a brief follow-up on my earlier email${input.job ? ` about the ${input.job.title} role` : ""}. I'm still interested and happy to share anything else that helps.`;
   const body = g?.body ?? fallbackBody;
   const orig = input.original.subject.replace(/^(re:\s*)+/i, "");
-  return { subject: cleanSubject(`Re: ${orig}`), body: assemble(body, input.facts), usedFallback: !g };
+  return { subject: humanize(cleanSubject(`Re: ${orig}`)), body: assemble(humanize(body), input.facts), usedFallback: !g };
 }

@@ -44,7 +44,7 @@ describe("parseSalaryText", () => {
     expect(parseSalaryText("USD 100000 per year")).toEqual({ min: 100000, max: null, currency: "USD" });
   });
   it("annualises hourly and monthly", () => {
-    expect(parseSalaryText("$50 per hour").min).toBe(104000);
+    expect(parseSalaryText("$50 per hour").min).toBe(96000);
     expect(parseSalaryText("€5000/month").min).toBe(60000);
   });
   it("ignores empty or non-salary text", () => {
@@ -52,7 +52,7 @@ describe("parseSalaryText", () => {
     expect(parseSalaryText("competitive")).toEqual({ min: null, max: null, currency: null });
   });
   it("annualise helper", () => {
-    expect(annualise(60, "hourly")).toBe(124800);
+    expect(annualise(60, "hourly")).toBe(115200);
     expect(annualise(8000, "monthly")).toBe(96000);
     expect(annualise(NaN, "year")).toBeNull();
     expect(annualise(0, "year")).toBeNull();

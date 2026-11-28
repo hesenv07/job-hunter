@@ -75,7 +75,8 @@ export function parseSalaryText(input: string | null | undefined): Salary {
   // "80-120k": a trailing k applies to both ends.
   let [min, max] = [vals[0], vals.length > 1 ? vals[1] : null];
   if (max !== null && /\d\s*-\s*\d+\s*k\b/i.test(text) && min < 1000 && max >= 1 && max < 1000) min *= 1000, (max *= 1000);
-  const factor = /\b(per hour|\/ ?h(ou)?r|hourly)\b/i.test(text) ? 2080 : /\b(per month|\/ ?mo(nth)?|monthly)\b/i.test(text) ? 12 : 1;
+  // hourly x160 h/month, daily x21 days/month (founder rule), annualised
+  const factor = /(per hour|\/ ?h(ou)?r\b|hourly)/i.test(text) ? 1920 : /(per day|\/ ?day\b|daily rate|\bdaily\b)/i.test(text) ? 252 : /(per month|\/ ?mo(nth)?\b|monthly)/i.test(text) ? 12 : 1;
   min *= factor;
   if (max !== null) max *= factor;
   if (max !== null && max < min) [min, max] = [max, min];
@@ -87,8 +88,8 @@ export function parseSalaryText(input: string | null | undefined): Salary {
 export function annualise(amount: number | null | undefined, period: string | null | undefined): number | null {
   if (amount === null || amount === undefined || !Number.isFinite(amount) || amount <= 0) return null;
   const p = (period ?? "year").toLowerCase();
-  if (p.startsWith("hour")) return Math.round(amount * 2080);
-  if (p.startsWith("day")) return Math.round(amount * 260);
+  if (p.startsWith("hour")) return Math.round(amount * 1920);
+  if (p.startsWith("day")) return Math.round(amount * 252);
   if (p.startsWith("week")) return Math.round(amount * 52);
   if (p.startsWith("month")) return Math.round(amount * 12);
   return Math.round(amount);

@@ -1,4 +1,5 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { humanize, stripDashes } from "../core/style.js";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import type { Locator, Page } from "playwright";
@@ -88,7 +89,7 @@ async function readComboOptions(page: Page, l: Locator): Promise<string[]> {
 async function applyAnswer(page: Page, f: RawField, a: Answer): Promise<boolean> {
   try {
     if (a.kind === "text") {
-      await loc(page, f).fill(a.value);
+      await loc(page, f).fill(a.value.length > 60 ? humanize(a.value) : stripDashes(a.value));
       return true;
     }
     if (a.kind === "check") {

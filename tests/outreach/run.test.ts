@@ -58,7 +58,7 @@ describe("runOutreach: sending", () => {
     expect(h.sent.map((m) => m.to)).toEqual(["careers@companyaa.example", "careers@companyba.example", "careers@companyca.example"]);
     expect(h.sleeps).toHaveLength(2); // none before the first send
     expect(Math.min(...h.sleeps)).toBeGreaterThanOrEqual(180_000);
-    expect(h.sent[0].attachments?.[0]).toMatchObject({ filename: "Aysel_Memmedova_CV.pdf", path: cvPath });
+    expect(h.sent[0].attachments?.[0]).toMatchObject({ filename: "cv.pdf", path: cvPath });
     expect(h.sent[0].listUnsubscribe).toBe("<mailto:me@gmail.example?subject=unsubscribe>");
     expect(h.sent[0].text).toContain(OPT_OUT_LINE);
     expect(h.sent[0].from).toBe('"Aysel Məmmədova" <me@gmail.example>');
@@ -262,5 +262,12 @@ describe("runOutreach: follow-ups", () => {
     setKill(true);
     const h2 = harness();
     expect((await runOutreach(db, llm(), settings(), h2.ctx)).sent).toBe(0);
+  });
+});
+
+describe("CV attachment is the founder's original file", () => {
+  it("uses the original filename and path (byte-identical, never renamed)", async () => {
+    const src = (await import("node:fs")).readFileSync(new URL("../../src/outreach/run.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/filename: basename\(ctx\.cvPath\), path: ctx\.cvPath/);
   });
 });

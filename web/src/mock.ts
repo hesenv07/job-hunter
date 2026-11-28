@@ -68,7 +68,7 @@ const cv: CvView = {
 
 let settings: Settings = {
   paused: false, dryRun: true, targetRoles: [], extraKeywords: ["distributed systems"], countriesInclude: [], countriesExclude: ["Russia"],
-  remote: true, relocation: true, scoreThreshold: 70,
+  remote: true, relocation: true, scoreThreshold: 70, minMonthlyUsd: 1500,
   caps: { applicationsPerDay: 25, emailsPerDay: 12, emailSpacingSeconds: 180, warmupStart: 5, warmupStep: 2, followUpAfterDays: 7, llmScoringPerRun: 30, sameCompanyCooldownDays: 60 },
   blacklist: { companies: ["Evil Corp"], keywords: ["crypto"], countries: [] },
   sources: { remotive: true, remoteok: true, hn: true, lever: false },

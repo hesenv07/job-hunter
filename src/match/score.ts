@@ -3,6 +3,7 @@ import type { LlmClient } from "../llm/types.js";
 import { untrusted, looksLikeInjection } from "../llm/untrusted.js";
 import { normRole } from "../core/normalize.js";
 import { containsSkill } from "../cv/skills.js";
+import { belowSalaryFloor } from "./salary.js";
 
 export interface ScoreResult {
   score: number;
@@ -98,6 +99,11 @@ export function candidateRegions(profile: CandidateProfile): Set<string> {
 const SOFT_OK = new Set(["Europe"]);
 
 
+const COUNTRY_ALIASES: Record<string, string[]> = {
+  azerbaijan: ["baku", "sumqayit", "sumgait", "ganja"],
+  "united states": ["usa", "u.s."], "united kingdom": ["uk", "england", "london"],
+};
+
 const VISA_SPONSOR = /\b(visa sponsorship (is )?(available|provided|offered)|(we|will|can|happy to|able to) (also )?(provide |offer )?(visa )?sponsor(ship)?\b|sponsor (your |a |work )?(visa|work permit)s?|visa (support|assistance)|work permit (support|assistance)|(offer|provide|including|incl\.?|with) visa sponsorship|blue card)\b/i;
 const RELOC_HELP = /\b(relocation (support|package|assistance|bonus|budget|stipend)|(we|will|can) (help you |support you to )?relocate|relocation (is )?(provided|offered|available|covered)|help with relocation|relocation to [A-Z])/i;
 const CLEARANCE = /\b(security clearance|clearance (is )?required|(u\.?s\.?|us) citizen(ship)? (is )?(required|only)|must be a (u\.?s\.?|us) citizen|itar|ts\/sci|public trust)\b/i;
@@ -129,7 +135,16 @@ export function locationFit(job: JobPosting, profile: CandidateProfile, settings
   const mine = candidateRegions(profile);
   const loc = (job.location ?? "").toLowerCase();
 
-  for (const c of settings.countriesExclude) if (c && loc.includes(c.toLowerCase())) return { points: 0, eligible: false, reasons: [`excluded country: ${c}`] };
+  // Excluded countries (e.g. the founder's home country): onsite/hybrid/country-only roles there are skipped,
+  // but a remote role open worldwide stays fine even if it also lists that country.
+  const worldwideRemote = (job.remote === true || /\bremote\b/i.test(job.location ?? "")) && (WORLDWIDE_LOC.test(job.location ?? "") || WORLDWIDE_DESC.test(job.description ?? ""));
+  if (!worldwideRemote) {
+    for (const c of settings.countriesExclude) {
+      if (!c) continue;
+      const names = [c, ...(COUNTRY_ALIASES[c.toLowerCase()] ?? [])].map((x) => x.toLowerCase());
+      if (names.some((n) => new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(loc))) return { points: 0, eligible: false, reasons: [`excluded country: ${c}`] };
+    }
+  }
   if (settings.countriesInclude.length && !/remote|anywhere|worldwide/i.test(loc) && !settings.countriesInclude.some((c) => loc.includes(c.toLowerCase())))
     return { points: 0, eligible: false, reasons: ["not in included countries"] };
 
@@ -205,6 +220,8 @@ export function ruleScore(job: JobPosting, profile: CandidateProfile, settings: 
 
   const lf = locationFit(job, profile, settings);
   reasons.push(...lf.reasons);
+  const floor = belowSalaryFloor(job, settings.minMonthlyUsd ?? 0);
+  if (floor.below) { lf.eligible = false; reasons.unshift(`salary below floor (~$${floor.monthlyUsd}/mo < $${settings.minMonthlyUsd})`); }
 
   let adjustments = 0;
   const lang = text.match(LANG_REQ);

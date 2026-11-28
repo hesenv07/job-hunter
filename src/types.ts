@@ -79,6 +79,8 @@ export interface Settings {
   remote: boolean;
   relocation: boolean;
   scoreThreshold: number;       // default 70
+  /** Salary floor: exclude jobs whose stated max pay is below this (USD/month). 0 = off. Unknown salary is allowed. */
+  minMonthlyUsd: number;        // default 1500
   caps: {
     applicationsPerDay: number; // 25
     emailsPerDay: number;       // 12
