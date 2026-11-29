@@ -120,6 +120,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
         <Toggle label={t("s_remote")} checked={s.remote} onChange={(v) => set("remote", v)} />
         <Toggle label={t("s_relocation")} checked={s.relocation} onChange={(v) => set("relocation", v)} />
         <Num label={t("s_scoreThreshold")} help={t("s_scoreThreshold_help")} value={s.scoreThreshold} max={100} onChange={(v) => set("scoreThreshold", v)} />
+        <TagInput label={t("s_excludeTitleKeywords")} help={t("s_excludeTitleKeywords_help")} value={s.excludeTitleKeywords ?? []} onChange={(v) => set("excludeTitleKeywords", v)} />
         <label className="check"><input type="checkbox" checked={s.excludePartTime} onChange={(e) => set("excludePartTime", e.target.checked)} /> {t("s_excludePartTime")}</label>
         <Num label={t("s_minMonthlyUsd")} help={t("s_minMonthlyUsd_help")} value={s.minMonthlyUsd} max={100000} onChange={(v) => set("minMonthlyUsd", v)} />
       </Sec>

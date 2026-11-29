@@ -6,7 +6,8 @@ Every day it:
 
 1. **Finds jobs** from legal, public sources:
    - Remotive, RemoteOK, We Work Remotely, Arbeitnow, Himalayas, Jobicy, HN "Who is hiring", Relocate.me
-   - public ATS boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters) for a seed list of remote- and relocation-friendly companies, which grows automatically from discovered postings.
+   - public ATS boards (Greenhouse, Lever, Ashby, Workable, SmartRecruiters) for a seed list of remote- and relocation-friendly companies (several hundred verified boards), which grows automatically from discovered postings.
+   - aggregator jobs are **resolved to the employer's own ATS posting** when possible: an ATS link in the posting, one plain public GET of the posting page (robots.txt respected; pages that hide the apply link behind an account are skipped), else the company's board and the posting with the same title. Results are cached and every board found is learned. SmartRecruiters jobs are fetched but not auto-applied (their apply page is a bot-protected single-page app that rejects plain requests), so they never count toward the apply queue.
 2. **Scores** each job 0–100 against a profile derived from your CV: role fit, skills, seniority, and remote/relocation eligibility. Exclusions like "must be located in the US" are caught. It also looks at salary and language requirements.
 3. **Applies automatically** to Greenhouse, Lever, Ashby and Workable forms with Playwright. It uploads your CV, writes a short truthful cover letter, and answers screening questions **only** from your own `profile-facts.yaml`.
    - CAPTCHAs, login walls, multi-step wizards and unknown required questions are **never bypassed**. They go to a "needs you" queue with a direct link.

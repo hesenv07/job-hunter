@@ -18,6 +18,7 @@ import { loadCvState, applyOverrides, normalizeProfile, type CvState } from "../
 import { analyzeCv } from "../cv/analyze.js";
 import { writeCoverLetter } from "../cv/letter.js";
 import { ruleScore, llmScoreBatch, combine, type LlmScore } from "../match/score.js";
+import { excludedTitle, isCoreRole } from "../match/titleFilter.js";
 import { jobContentHash, profileSummary, sha } from "../match/compact.js";
 import { cacheGet, cachePut, localDay, tokensToday } from "../llm/usage.js";
 import { kvSet } from "../db/index.js";
@@ -25,6 +26,7 @@ import { siteFromJobText } from "../outreach/discover.js";
 import { BudgetExceededError } from "../llm/types.js";
 import { upsertJobs, rowToPosting, type JobRowDb } from "./jobsRepo.js";
 import { fetchAllSources } from "../sources/index.js";
+import { resolveAggregatorJobs, type ResolveStats } from "../sources/resolve.js";
 import { createHttp } from "../sources/http.js";
 import { applyToJob, canAutoApply } from "../apply/index.js";
 import { runOutreach } from "../outreach/run.js";
@@ -59,6 +61,10 @@ export interface RunStats {
   deferred?: boolean;
   /** Submit clicked, confirmation not detected (counts as applied for dedupe; never retried). */
   unconfirmed?: number;
+  /** Aggregator jobs resolved to the employer's ATS posting this run. */
+  resolve?: ResolveStats;
+  /** Queued jobs (status scored, eligible) with an ATS form we can fill, and how many distinct companies they span. */
+  atsQueue?: number; atsQueueCompanies?: number;
   cvScore?: number; llmScored?: number; llmCacheHits?: number; topMatches: { id: number; title: string; company: string; score: number; source: string; location: string; url: string }[];
 }
 
@@ -166,6 +172,16 @@ export async function runDaily(opts: RunOptions = {}): Promise<{ runId: number |
       await scoreJobs(db, settings, profile, facts, llm, runId, stats);
       saveStats();
 
+      // 3b) aggregator jobs -> the employer's own ATS posting (plain public GETs, cached, rate-limited)
+      try {
+        stats.resolve = await resolveAggregatorJobs(db, http);
+        audit(db, "jobs.resolved", { runId, detail: { ...stats.resolve } });
+        log.info(`resolved ${stats.resolve.resolved} aggregator jobs to an ATS (${stats.resolve.boardsLearned} boards learned)`);
+      } catch (e) { log.warn(`ats resolution failed: ${(e as Error).message}`); }
+      const q = atsQueue(db, settings.scoreThreshold);
+      stats.atsQueue = q.jobs; stats.atsQueueCompanies = q.companies;
+      saveStats();
+
       // CV report (after scoring so keyword demand uses today's matches)
       if (cv && llm !== undefined) {
         try {
@@ -260,6 +276,9 @@ async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: 
     try { reasons = JSON.parse(r.score_reasons_json ?? "[]"); } catch { /* ignore */ }
     markStale.run(JSON.stringify([`stale: posted more than ${MAX_JOB_AGE_DAYS} days ago`, ...reasons].slice(0, 8)), r.id);
   }
+  // Founder: engineering roles only. Re-check EVERY open job's title (LLM-scored and older ones too), so a
+  // change to excludeTitleKeywords also empties the queue of roles that are now excluded.
+  excludeQueuedTitles(db, s);
   // Re-evaluate the open backlog (still listed in the last 14 days) with today's rules and threshold, so a
   // settings or scoring change takes effect on jobs found earlier too. Rules only: no LLM tokens.
   const backlogSince = new Date(Date.now() - 14 * 86400000).toISOString();
@@ -334,6 +353,24 @@ async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: 
   audit(db, "jobs.scored", { runId, detail: { scored: stats.scored, refined: refine.length, cacheHits: stats.llmCacheHits ?? 0, aboveThreshold: stats.aboveThreshold } });
 }
 
+/** Mark open (scored / below_threshold) jobs whose title is an excluded non-engineering role as ineligible. Returns how many. */
+export function excludeQueuedTitles(db: DB, s: Settings): number {
+  const open = db.prepare("SELECT id, title, score_reasons_json FROM jobs WHERE status IN ('scored','below_threshold')").all() as Pick<JobRowDb, "id" | "title" | "score_reasons_json">[];
+  const mark = db.prepare("UPDATE jobs SET status = 'ineligible', eligible = 0, score_reasons_json = ? WHERE id = ?");
+  let n = 0;
+  db.transaction(() => {
+    for (const r of open) {
+      const why = excludedTitle(r.title, s.excludeTitleKeywords ?? []);
+      if (!why) continue;
+      let reasons: string[] = [];
+      try { reasons = JSON.parse(r.score_reasons_json ?? "[]"); } catch { /* ignore */ }
+      mark.run(JSON.stringify([`role excluded: ${why}`, ...reasons.filter((x) => !x.startsWith("role excluded"))].slice(0, 8)), r.id);
+      n++;
+    }
+  })();
+  return n;
+}
+
 /** Founder rule: never apply to / e-mail about postings older than this. */
 export const MAX_JOB_AGE_DAYS = 30;
 
@@ -346,6 +383,24 @@ export function isStale(r: { posted_at: string | null; first_seen_at: string }, 
 
 function jobContentHashProfile(p: CandidateProfile): string {
   return sha(profileSummary(p));
+}
+
+/** ATS kinds with a form adapter. SmartRecruiters is fetched (outreach, stats) but its apply page is a bot-protected SPA: never queued. */
+const APPLY_ATS_SQL = "'greenhouse','lever','ashby','workable'";
+
+const APPLY_ATS = new Set(["greenhouse", "lever", "ashby", "workable"]);
+/** Apply-queue order: has a form adapter, then core role, then the SQL order (LLM-confirmed, score, freshness). */
+export function applyOrder(a: Pick<JobRowDb, "ats" | "title">, b: Pick<JobRowDb, "ats" | "title">): number {
+  const ka = (APPLY_ATS.has(a.ats ?? "") ? 2 : 0) + (isCoreRole(a.title) ? 1 : 0);
+  const kb = (APPLY_ATS.has(b.ats ?? "") ? 2 : 0) + (isCoreRole(b.title) ? 1 : 0);
+  return kb - ka;
+}
+
+/** The auto-apply queue: open, eligible, above-threshold jobs whose application form we can fill. */
+export function atsQueue(db: DB, threshold: number): { jobs: number; companies: number } {
+  const rows = (db.prepare(`SELECT * FROM jobs WHERE status = 'scored' AND eligible = 1 AND score >= ? AND ats IN (${APPLY_ATS_SQL})`).all(threshold) as JobRowDb[])
+    .filter((r) => canAutoApply(jobForApply(r)));
+  return { jobs: rows.length, companies: new Set(rows.map((r) => r.company_norm)).size };
 }
 
 export function jobForApply(r: JobRowDb) {
@@ -362,7 +417,11 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
   }
   // Founder: high volume. LLM confirmation is a soft signal (LLM-confirmed jobs go first, and a job the LLM
   // judged ineligible is already out), never a gate: rule-passing jobs are applied to when the LLM budget is out.
-  const candidates = db.prepare(`SELECT * FROM jobs WHERE status = 'scored' AND eligible = 1 AND score >= ? ORDER BY (score_llm IS NOT NULL) DESC, score DESC, first_seen_at DESC LIMIT 400`).all(s.scoreThreshold) as JobRowDb[];
+  // Jobs with a form adapter first, so the row cap is never eaten by ones we cannot apply to (SmartRecruiters,
+  // aggregators); within those, the founder's core roles (Software/Frontend/Backend/Full-stack Engineer, Tech Lead,
+  // Engineering Manager, AI Engineer, Architect) go first. Stable sort keeps the SQL order inside each group.
+  const candidates = (db.prepare(`SELECT * FROM jobs WHERE status = 'scored' AND eligible = 1 AND score >= ? ORDER BY (ats IN (${APPLY_ATS_SQL})) DESC, (score_llm IS NOT NULL) DESC, score DESC, first_seen_at DESC LIMIT 1000`).all(s.scoreThreshold) as JobRowDb[])
+    .sort(applyOrder);
   const mapCache = { get: (k: string) => cacheGet<unknown>(db, k), put: (k: string, v: unknown) => cachePut(db, k, v) };
   const insApp = db.prepare(`INSERT INTO applications(job_id, company_norm, role_norm, cv_version_id, run_id, method, status, dry_run, cover_letter, answers_json, screenshots_json, needs_reason, error, created_at, submitted_at, updated_at)
     VALUES (?,?,?,?,?,'ats',?,?,?,?,?,?,?,?,?,?)`);

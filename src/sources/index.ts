@@ -24,8 +24,8 @@ export const AGGREGATORS: JobSource[] = [remotive, remoteok, weworkremotely, arb
 export const ATS_SOURCES: JobSource[] = [greenhouse, lever, ashby, workable, smartrecruiters];
 export const ALL_SOURCES: JobSource[] = [...AGGREGATORS, ...ATS_SOURCES];
 
-/** Max ATS board requests per run (politeness cap). */
-export const BOARD_FETCH_CAP = 200;
+/** Max ATS board requests per run (politeness cap; one list request per board, throttled per host). */
+export const BOARD_FETCH_CAP = 700;
 
 export type PerSource = Record<string, { count: number; ms: number; error?: string }>;
 

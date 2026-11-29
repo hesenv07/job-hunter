@@ -260,6 +260,8 @@ export const az = {
   s_scoreThreshold_help: "Bu balın altındakı işlərə müraciət edilmir.",
   s_minMonthlyUsd: "Minimum maaş (USD/ay)",
   s_excludePartTime: "Part-time işləri çıxar",
+  s_excludeTitleKeywords: "Çıxarılan vəzifələr (yalnız başlıq)",
+  s_excludeTitleKeywords_help: "Başlığında bu sözlər olan işlər çıxarılır (məs. sales, recruiter, product manager). Designer, analyst, consultant, content, community başlıqda engineer/architect varsa qalır.",
   s_minMonthlyUsd_help: "Elanda yazılan maksimum maaş bundan azdırsa iş çıxarılır. Saatlıq ×160, günlük ×21. Maaş yazılmayıbsa iş qalır. 0 = söndür.",
   s_ai: "AI (Claude) istifadəsi",
   s_models_fast: "Sürətli model (fast)",

@@ -39,7 +39,7 @@ describe("board registry", () => {
   });
 
   it("seed list is clean and big enough", () => {
-    expect(SEEDS.length).toBeGreaterThanOrEqual(80);
+    expect(SEEDS.length).toBeGreaterThanOrEqual(500);
     const keys = new Set(SEEDS.map((s) => `${s.ats}:${s.slug.toLowerCase()}`));
     expect(keys.size).toBe(SEEDS.length);
     for (const s of SEEDS) expect(s.slug).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);

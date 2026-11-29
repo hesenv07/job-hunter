@@ -4,6 +4,7 @@ import { untrusted, looksLikeInjection } from "../llm/untrusted.js";
 import { normRole } from "../core/normalize.js";
 import { containsSkill } from "../cv/skills.js";
 import { belowSalaryFloor } from "./salary.js";
+import { excludedTitle } from "./titleFilter.js";
 import { compactDescription, profileSummary } from "./compact.js";
 
 export interface ScoreResult {
@@ -231,6 +232,8 @@ export function ruleScore(job: JobPosting, profile: CandidateProfile, settings: 
   const lf = locationFit(job, profile, settings);
   reasons.push(...lf.reasons);
   if (settings.excludePartTime && isPartTime(job)) { lf.eligible = false; reasons.unshift("part-time role (excluded)"); }
+  const roleOut = excludedTitle(job.title, settings.excludeTitleKeywords ?? []);
+  if (roleOut) { lf.eligible = false; reasons.unshift(`role excluded: ${roleOut}`); }
   const floor = belowSalaryFloor(job, settings.minMonthlyUsd ?? 0);
   if (floor.below) { lf.eligible = false; reasons.unshift(`salary below floor (~$${floor.monthlyUsd}/mo < $${settings.minMonthlyUsd})`); }
 

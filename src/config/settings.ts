@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import type { Settings } from "../types.js";
 import { paths, ensureDataDirs } from "./paths.js";
+import { DEFAULT_EXCLUDE_TITLE_KEYWORDS } from "../match/titleFilter.js";
 
 export const DEFAULT_SETTINGS: Settings = {
   paused: false,
@@ -15,6 +16,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scoreThreshold: 55, // founder: "even if only somewhat suitable, apply"
   minMonthlyUsd: 1500,
   excludePartTime: true,
+  excludeTitleKeywords: [...DEFAULT_EXCLUDE_TITLE_KEYWORDS], // founder: engineering roles only (title match)
   models: { fast: "haiku", smart: "sonnet" },
   llmDailyTokenBudget: 400000, // Claude Max; 60% discovery / 40% apply reserve (see llm/claudeCli.ts)
   llmJobsPerDay: 40,
@@ -54,6 +56,7 @@ export const SettingsSchema = z.object({
   scoreThreshold: z.number().int().min(0).max(100),
   minMonthlyUsd: z.number().int().min(0).max(100000),
   excludePartTime: z.boolean(),
+  excludeTitleKeywords: z.array(str).max(200),
   models: z.object({
     fast: z.string().min(1).max(80).refine((m) => !/opus/i.test(m), "Opus is not allowed (token cost)"),
     smart: z.string().min(1).max(80).refine((m) => !/opus/i.test(m), "Opus is not allowed (token cost)"),

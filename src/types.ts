@@ -83,6 +83,8 @@ export interface Settings {
   minMonthlyUsd: number;        // default 1500
   /** Skip part-time roles (title/location/tags or an explicit 'this is a part-time position'). */
   excludePartTime: boolean;
+  /** Non-engineering roles to skip, matched on the job TITLE only (whole words). See match/titleFilter.ts. */
+  excludeTitleKeywords: string[];
   /** claude -p models per tier. Opus is never used. fast: batch scoring, reply classification, form mapping. smart: letters, emails, CV review. */
   models: { fast: string; smart: string };
   /** Hard daily LLM token cap (input + output + cache writes + 10% of cache reads). After it: rules only. */
@@ -143,6 +145,8 @@ export interface ProfileFacts {
   portfolio?: string;
   current_company?: string;
   current_title?: string;
+  /** One or two true sentences about your strongest result, used in template emails (e.g. team size, users, impact). */
+  pitch?: string;
   years_experience?: number;
   /** Per skill, total years: { typescript: 6, react: 5 }. Aliases (react.js, node, ts) are understood. */
   skill_years?: Record<string, number>;
