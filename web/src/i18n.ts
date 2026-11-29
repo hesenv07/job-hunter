@@ -323,9 +323,63 @@ export const az = {
   col_action: "Əməliyyat",
   col_target: "Hədəf",
   col_detail: "Detal",
+
+  // Redesign: shell, Today, status labels
+  nav_group_out: "Göndərilən",
+  nav_group_in: "Gələn",
+  nav_group_desk: "Masa",
+  nav_label: "Əsas naviqasiya",
+  mock_short: "Mock məlumat",
+  st_running: "İşləyir",
+  st_dry: "Dry-run",
+  st_paused: "Dayandırılıb",
+  st_killed: "Söndürülüb",
+  ledger_title: "Agentin bu günkü işi",
+  queue_title: "Sizin əlinizi gözləyir",
+  queue_lead: "Agent bu müraciətləri sona çatdıra bilmədi. Formu açın, göndərin və nəticəni qeyd edin.",
+  queue_empty: "Heç nə sizi gözləmir.",
+  queue_empty_hint: "Agent qalan müraciətləri özü idarə edir. Əl tələb edən iş çıxanda burada görünəcək.",
+  queue_all: "Bütün müraciətlər",
+  replies_recent: "Son cavablar",
+  replies_all: "Bütün cavablar",
+  replies_none: "Hələ cavab gəlməyib.",
+  controls_title: "Agenti idarə et",
+  run_flow: "Son run axını",
+  setup_incomplete: "Quraşdırma tamamlanmayıb",
+  setup_done: "Hər şey quraşdırılıb",
+  setup_optional: "İxtiyari",
+  totals_title: "Bütün dövr",
+  jobs_total: "iş",
+  needs_badge: "sizi gözləyir",
+  replies_badge: "bu gün gələn cavab",
+  st_new: "Yeni",
+  st_scored: "Qiymətləndirilib",
+  st_below_threshold: "Hədd altı",
+  st_ineligible: "Uyğun deyil",
+  st_applied: "Müraciət edilib",
+  st_needs_founder: "Sizə lazım",
+  st_skipped: "Keçilib",
+  st_duplicate: "Təkrar",
+  st_blacklisted: "Qara siyahı",
+  st_submitted: "Göndərilib",
+  st_dry_run: "Dry-run",
+  st_failed: "Alınmadı",
+  st_interview: "Müsahibə",
+  st_rejected: "Rədd",
+  st_offer: "Offer",
+  st_replied: "Cavab gəlib",
+  st_queued: "Növbədə",
+  st_sent: "Göndərilib",
+  st_ok: "Uğurlu",
+  st_error: "Xəta",
 } as const;
 
 export type Key = keyof typeof az;
 export function t(k: Key): string {
   return az[k];
+}
+
+/** Human label for a raw status code; falls back to the code itself. */
+export function statusLabel(s: string): string {
+  return (az as Record<string, string>)[`st_${s}`] ?? s;
 }

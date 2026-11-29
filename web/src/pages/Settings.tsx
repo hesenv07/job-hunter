@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { ManualLink, Settings } from "../../../src/server/api-types";
 import { post, put } from "../api";
 import { useGet } from "../hooks";
@@ -63,6 +63,15 @@ function Num({ label, help, value, onChange, min = 0, max }: { label: string; he
 
 const CAPS = ["applicationsPerDay", "emailsPerDay", "emailSpacingSeconds", "warmupStart", "warmupStep", "followUpAfterDays", "llmScoringPerRun", "sameCompanyCooldownDays"] as const;
 
+function Sec({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="settings-sec">
+      <h2>{title}</h2>
+      <div className="settings-body">{children}</div>
+    </section>
+  );
+}
+
 function SettingsForm({ initial }: { initial: Settings }) {
   const [s, setS] = useState<Settings>(initial);
   const [err, setErr] = useState<string | null>(null);
@@ -97,12 +106,13 @@ function SettingsForm({ initial }: { initial: Settings }) {
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void save(); }}>
-      <Card title={t("s_basic")}>
+      <div className="panel settings-panel">
+      <Sec title={t("s_basic")}>
         <Toggle label={t("s_dryRun")} help={t("s_dryRun_help")} checked={s.dryRun} onChange={(v) => set("dryRun", v)} />
         <Toggle label={t("s_paused")} checked={s.paused} onChange={(v) => set("paused", v)} />
-      </Card>
+      </Sec>
 
-      <Card title={t("s_search")}>
+      <Sec title={t("s_search")}>
         <TagInput label={t("s_targetRoles")} help={t("s_targetRoles_help")} value={s.targetRoles} onChange={(v) => set("targetRoles", v)} />
         <TagInput label={t("s_extraKeywords")} value={s.extraKeywords} onChange={(v) => set("extraKeywords", v)} />
         <TagInput label={t("s_countriesInclude")} help={t("s_countriesInclude_help")} value={s.countriesInclude} onChange={(v) => set("countriesInclude", v)} />
@@ -112,9 +122,9 @@ function SettingsForm({ initial }: { initial: Settings }) {
         <Num label={t("s_scoreThreshold")} help={t("s_scoreThreshold_help")} value={s.scoreThreshold} max={100} onChange={(v) => set("scoreThreshold", v)} />
         <label className="check"><input type="checkbox" checked={s.excludePartTime} onChange={(e) => set("excludePartTime", e.target.checked)} /> {t("s_excludePartTime")}</label>
         <Num label={t("s_minMonthlyUsd")} help={t("s_minMonthlyUsd_help")} value={s.minMonthlyUsd} max={100000} onChange={(v) => set("minMonthlyUsd", v)} />
-      </Card>
+      </Sec>
 
-      <Card title={t("s_ai")}>
+      <Sec title={t("s_ai")}>
         <div className="grid2">
           <div className="field">
             <label htmlFor="m-fast">{t("s_models_fast")}</label>
@@ -130,23 +140,23 @@ function SettingsForm({ initial }: { initial: Settings }) {
           <Num label={t("s_llmJobsPerDay")} help={t("s_llmJobsPerDay_help")} value={s.llmJobsPerDay} max={1000} onChange={(v) => set("llmJobsPerDay", v)} />
           <Num label={t("s_cvReviewEveryDays")} help={t("s_cvReviewEveryDays_help")} value={s.cvReviewEveryDays} min={1} max={365} onChange={(v) => set("cvReviewEveryDays", v)} />
         </div>
-      </Card>
+      </Sec>
 
-      <Card title={t("s_caps")}>
+      <Sec title={t("s_caps")}>
         <div className="grid2">
           {CAPS.map((c) => (
             <Num key={c} label={t(`cap_${c}` as Key)} help={t(`cap_${c}_help` as Key)} value={s.caps[c]} onChange={(v) => set("caps", { ...s.caps, [c]: v })} />
           ))}
         </div>
-      </Card>
+      </Sec>
 
-      <Card title={t("s_blacklist")}>
+      <Sec title={t("s_blacklist")}>
         <TagInput label={t("bl_companies")} value={s.blacklist.companies} onChange={(v) => set("blacklist", { ...s.blacklist, companies: v })} />
         <TagInput label={t("bl_keywords")} value={s.blacklist.keywords} onChange={(v) => set("blacklist", { ...s.blacklist, keywords: v })} />
         <TagInput label={t("bl_countries")} value={s.blacklist.countries} onChange={(v) => set("blacklist", { ...s.blacklist, countries: v })} />
-      </Card>
+      </Sec>
 
-      <Card title={t("s_sources")}>
+      <Sec title={t("s_sources")}>
         <div className="grid3">
           {SOURCES.map((id) => (
             <label className="check" key={id}>
@@ -154,14 +164,14 @@ function SettingsForm({ initial }: { initial: Settings }) {
             </label>
           ))}
         </div>
-      </Card>
+      </Sec>
 
-      <Card title={t("s_automation")}>
+      <Sec title={t("s_automation")}>
         <Toggle label={t("s_outreach")} checked={s.outreachEnabled} onChange={(v) => set("outreachEnabled", v)} />
         <Toggle label={t("s_autoApply")} checked={s.autoApplyEnabled} onChange={(v) => set("autoApplyEnabled", v)} />
-      </Card>
+      </Sec>
 
-      <Card title={t("s_integrations")}>
+      <Sec title={t("s_integrations")}>
         <div className="field">
           <label htmlFor="gmail">{t("s_gmail")}</label>
           <input id="gmail" value={s.gmailAddress} readOnly />
@@ -192,7 +202,9 @@ function SettingsForm({ initial }: { initial: Settings }) {
           <input id="port" value={s.dashboardPort} readOnly />
           <div className="help">{t("s_port_help")}</div>
         </div>
-      </Card>
+      </Sec>
+
+      </div>
 
       <div className="savebar">
         {err && <span className="alert alert-err" role="alert">{t("settings_failed")}: {err}</span>}
@@ -225,7 +237,7 @@ function ManualLinks() {
 
   return (
     <Card title={t("manual_title")}>
-      <p className="alert alert-info">{t("manual_note")}</p>
+      <p className="muted" style={{ maxWidth: "75ch", marginTop: -6 }}>{t("manual_note")}</p>
       <form className="row wrap end-align" onSubmit={(e) => { e.preventDefault(); void add(); }}>
         <div className="field grow">
           <label htmlFor="ml-url">{t("manual_url")}</label>
@@ -243,10 +255,10 @@ function ManualLinks() {
           l.length === 0 ? (
             <p className="empty">{t("manual_empty")}</p>
           ) : (
-            <ul>
+            <ul className="versions">
               {l.map((m) => (
                 <li key={m.id}>
-                  <ExtLink href={m.url}>{m.url}</ExtLink> {m.note && <span className="muted">— {m.note}</span>} <span className="muted">{fmtDate(m.createdAt)}</span>
+                  <ExtLink href={m.url}>{m.url}</ExtLink> {m.note && <span className="muted">({m.note})</span>} <span className="muted">{fmtDate(m.createdAt)}</span>
                 </li>
               ))}
             </ul>

@@ -1,4 +1,5 @@
 import type { Paged, ReplyRow } from "../../../src/server/api-types";
+import { MOCK } from "../api";
 import { useGet } from "../hooks";
 import { t, type Key } from "../i18n";
 import { Async, Chip, Empty, PageHeader, fmtDate } from "../ui";
@@ -11,6 +12,7 @@ const TONE: Record<string, "good" | "bad" | "info" | "warn" | "neutral"> = {
   other: "neutral",
   bounce: "bad",
 };
+const q = MOCK ? "?mock=1" : "";
 
 export function Replies() {
   const f = useGet<Paged<ReplyRow>>("/replies?limit=200");
@@ -22,26 +24,37 @@ export function Replies() {
           d.items.length === 0 ? (
             <Empty />
           ) : (
-            d.items.map((r) => {
-              const c = r.classification ?? "unknown";
-              return (
-                <article className="card" key={r.id}>
-                  <header className="row wrap between">
-                    <h3>{r.subject}</h3>
-                    <Chip tone={TONE[c] ?? "neutral"}>{t(`cls_${c}` as Key) ?? c}</Chip>
-                  </header>
-                  <p className="muted">
-                    {t("from")}: {r.fromAddr} · {t("received")}: {fmtDate(r.receivedAt)}
-                    {r.company && ` · ${r.company}`}
-                  </p>
-                  {r.summary && <p>{r.summary}</p>}
-                  <p className="muted">
-                    {r.applicationId !== null && <a href="#/applications">{t("application")} #{r.applicationId}</a>}
-                    {r.outreachId !== null && <a href="#/outreach">{t("outreachLink")}{r.outreachId}</a>}
-                  </p>
-                </article>
-              );
-            })
+            <div className="letters">
+              {d.items.map((r) => {
+                const c = r.classification ?? "unknown";
+                return (
+                  <article className="letter" key={r.id}>
+                    <header className="letter-head">
+                      <div>
+                        <h3>{r.subject}</h3>
+                        <div className="letter-sub">
+                          {r.company && <strong>{r.company} </strong>}
+                          <span className="muted">
+                            {t("from")}: {r.fromAddr}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="letter-tags">
+                        <Chip tone={TONE[c] ?? "neutral"}>{t(`cls_${c}` as Key) ?? c}</Chip>
+                      </div>
+                    </header>
+                    {r.summary && <p style={{ marginTop: 10 }}>{r.summary}</p>}
+                    <div className="letter-meta">
+                      <span>
+                        {t("received")}: <b>{fmtDate(r.receivedAt)}</b>
+                      </span>
+                      {r.applicationId !== null && <a href={`${q}#/applications`}>{t("application")} #{r.applicationId}</a>}
+                      {r.outreachId !== null && <a href={`${q}#/outreach`}>{t("outreachLink")}{r.outreachId}</a>}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
           )
         }
       </Async>

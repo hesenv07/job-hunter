@@ -14,7 +14,7 @@ export function Audit() {
             <Empty />
           ) : (
             <div className="table-wrap">
-              <table>
+              <table className="audit stack">
                 <thead>
                   <tr>
                     <th>{t("col_time")}</th>
@@ -28,7 +28,7 @@ export function Audit() {
                     <tr key={r.id}>
                       <td data-label={t("col_time")} className="nowrap">{fmtDate(r.ts)}</td>
                       <td data-label={t("col_action")}>
-                        {r.action} {r.dryRun && <Chip tone="info">{t("dryRunTag")}</Chip>}
+                        <span className="act">{r.action}</span> {r.dryRun && <Chip tone="info">{t("dryRunTag")}</Chip>}
                       </td>
                       <td data-label={t("col_target")} className="break">{r.target ?? "—"}</td>
                       <td data-label={t("col_detail")}>
