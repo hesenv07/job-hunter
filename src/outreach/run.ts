@@ -11,7 +11,8 @@ import { log, redact } from "../core/log.js";
 import { normCompany } from "../core/normalize.js";
 import { getGmailAppPassword } from "../mail/secrets.js";
 import { sendMail, type OutgoingMail } from "../mail/smtp.js";
-import { composeFollowUp, composeOutreach } from "./compose.js";
+import { composeApplicationFollowUp, composeFollowUp, composeOutreach } from "./compose.js";
+import { bestContact, saveContact } from "./contacts.js";
 import { findPublicHiringEmail, isRoleAddress, type HttpGet } from "./discover.js";
 
 export interface OutreachCandidate {
@@ -46,7 +47,12 @@ export interface OutreachResult {
   dryRun: number;
   skipped: Record<string, number>;
   followUps: number;
+  /** Follow-ups to hiring contacts about submitted ATS applications. */
+  appFollowUps: number;
 }
+
+/** Never more than one application follow-up per company within this many days. */
+export const APP_FOLLOWUP_COMPANY_DAYS = 14;
 
 const DAY = 86_400_000;
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -60,7 +66,7 @@ export function cvFilename(facts: ProfileFacts): string {
 export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ctx: OutreachContext): Promise<OutreachResult> {
   const dry = ctx.dryRun || settings.dryRun;
   const sleep = ctx.sleep ?? defaultSleep;
-  const res: OutreachResult = { sent: 0, dryRun: 0, skipped: {}, followUps: 0 };
+  const res: OutreachResult = { sent: 0, dryRun: 0, skipped: {}, followUps: 0, appFollowUps: 0 };
   const skip = (reason: string, n = 1) => { res.skipped[reason] = (res.skipped[reason] ?? 0) + n; };
 
   if (!settings.outreachEnabled) { skip("outreach_disabled", Math.max(1, ctx.candidates.length)); return res; }
@@ -96,19 +102,19 @@ export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ct
   };
 
   const record = async (
-    row: { companyNorm: string; jobId: number | null; to: string; sourceUrl: string; subject: string; body: string; kind: "initial" | "followup"; parentId: number | null; inReplyTo?: string | null; references?: string[] },
+    row: { companyNorm: string; jobId: number | null; to: string; sourceUrl: string; subject: string; body: string; kind: "initial" | "followup" | "app_followup"; parentId: number | null; inReplyTo?: string | null; references?: string[]; applicationId?: number | null },
   ): Promise<boolean> => {
     const ts = now();
     if (dry) {
-      db.prepare("INSERT INTO outreach(company_norm, job_id, to_email, email_source_url, subject, body, cv_version_id, run_id, kind, parent_id, status, dry_run, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
-        .run(row.companyNorm, row.jobId, row.to, row.sourceUrl, row.subject, row.body, ctx.cvVersionId, ctx.runId, row.kind, row.parentId, "dry_run", 1, ts);
+      db.prepare("INSERT INTO outreach(company_norm, job_id, application_id, to_email, email_source_url, subject, body, cv_version_id, run_id, kind, parent_id, status, dry_run, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        .run(row.companyNorm, row.jobId, row.applicationId ?? null, row.to, row.sourceUrl, row.subject, row.body, ctx.cvVersionId, ctx.runId, row.kind, row.parentId, "dry_run", 1, ts);
       audit(db, `outreach.${row.kind}.dry_run`, { runId: ctx.runId, dryRun: true, target: row.companyNorm, detail: { domain: row.to.split("@")[1], subject: row.subject } });
       planned++;
       res.dryRun++;
       return true;
     }
-    const id = Number(db.prepare("INSERT INTO outreach(company_norm, job_id, to_email, email_source_url, subject, body, cv_version_id, run_id, kind, parent_id, status, dry_run, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
-      .run(row.companyNorm, row.jobId, row.to, row.sourceUrl, row.subject, row.body, ctx.cvVersionId, ctx.runId, row.kind, row.parentId, "queued", 0, ts).lastInsertRowid);
+    const id = Number(db.prepare("INSERT INTO outreach(company_norm, job_id, application_id, to_email, email_source_url, subject, body, cv_version_id, run_id, kind, parent_id, status, dry_run, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(row.companyNorm, row.jobId, row.applicationId ?? null, row.to, row.sourceUrl, row.subject, row.body, ctx.cvVersionId, ctx.runId, row.kind, row.parentId, "queued", 0, ts).lastInsertRowid);
     try {
       assertNotHalted(); // immediately before the send
       const messageId = await send({
@@ -119,6 +125,7 @@ export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ct
       db.transaction(() => {
         db.prepare("UPDATE outreach SET status = 'sent', message_id = ?, sent_at = ? WHERE id = ?").run(messageId, sentAt, id);
         db.prepare("UPDATE companies SET last_emailed_at = ? WHERE name_norm = ?").run(sentAt, row.companyNorm);
+        if (row.kind === "app_followup") db.prepare("UPDATE contacts SET last_followup_at = ? WHERE company_norm = ? AND email = ?").run(sentAt, row.companyNorm, row.to);
         if (!kvGet(db, "first_email_sent_at")) kvSet(db, "first_email_sent_at", sentAt);
       })();
       audit(db, `outreach.${row.kind}.sent`, { runId: ctx.runId, target: row.companyNorm, detail: { domain: row.to.split("@")[1], outreachId: id } });
@@ -164,6 +171,7 @@ export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ct
     const to = found?.email.toLowerCase();
     const comp = found ? { email_source_url: found.sourceUrl } : null;
     if (!to || !comp || !isRoleAddress(to)) { skip("no_public_email"); continue; }
+    saveContact(db, { company: c.company, email: to, source: "careers_page", sourceUrl: comp.email_source_url });
     if (isSuppressed(db, to)) { skip("suppressed"); continue; }
 
     const letter = await composeOutreach(llm, { profile: ctx.profile, facts: ctx.facts, company: c.company, job: { title: c.title, description: c.description, url: c.url } }).catch(() => null);
@@ -174,6 +182,43 @@ export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ct
     if (g === "cap") { skip("daily_cap"); continue; }
     seenCompanies.add(companyNorm);
     await record({ companyNorm, jobId: c.jobId, to, sourceUrl: comp.email_source_url, subject: letter.subject, body: letter.body, kind: "initial", parentId: null });
+  }
+
+  // ---- one follow-up per submitted ATS application, to a stored hiring contact --------
+  // At most one per application ever, and at most one per company per APP_FOLLOWUP_COMPANY_DAYS.
+  // Same caps, spacing, suppression and kill switch as every other mail.
+  if (!stop) {
+    const cutoff = new Date(Date.now() - settings.caps.followUpAfterDays * DAY).toISOString();
+    const companySince = new Date(Date.now() - APP_FOLLOWUP_COMPANY_DAYS * DAY).toISOString();
+    const apps = db.prepare(
+      `SELECT a.id, a.company_norm, a.job_id, a.submitted_at FROM applications a
+       WHERE a.dry_run = 0 AND a.method = 'ats' AND a.status IN ('submitted','unconfirmed') AND a.outcome IS NULL AND a.submitted_at <= ?
+         AND EXISTS (SELECT 1 FROM contacts c WHERE c.company_norm = a.company_norm)
+         AND NOT EXISTS (SELECT 1 FROM outreach o WHERE o.application_id = a.id AND o.kind = 'app_followup' AND (o.dry_run = 0 OR o.run_id IS ?))
+         AND NOT EXISTS (SELECT 1 FROM outreach o WHERE o.company_norm = a.company_norm AND o.created_at >= ? AND o.status IN ('sent','replied','bounced','queued'))
+         AND NOT EXISTS (SELECT 1 FROM emails e WHERE e.application_id = a.id AND e.classification IS NOT NULL AND e.classification NOT IN ('auto_ack'))
+       ORDER BY a.submitted_at ASC LIMIT 30`,
+    ).all(cutoff, ctx.runId, companySince) as { id: number; company_norm: string; job_id: number | null; submitted_at: string }[];
+    const doneCompanies = new Set<string>();
+    for (const a of apps) {
+      if (stop) { skip("halted"); break; }
+      if (doneCompanies.has(a.company_norm) || seenCompanies.has(a.company_norm)) { skip("same_company_in_run"); continue; }
+      const contact = bestContact(db, a.company_norm);
+      if (!contact || isSuppressed(db, contact.email)) { skip("app_followup_no_contact"); continue; }
+      if (!canEmailMore(db, settings, dry ? planned : 0)) { skip("daily_cap"); break; }
+      const job = a.job_id ? (db.prepare("SELECT title, company, url FROM jobs WHERE id = ?").get(a.job_id) as { title: string; company: string; url: string } | undefined) : undefined;
+      const letter = await composeApplicationFollowUp(llm, {
+        profile: ctx.profile, facts: ctx.facts, company: job?.company ?? a.company_norm, job: job ? { title: job.title, url: job.url } : null,
+        appliedAt: a.submitted_at,
+      }).catch(() => null);
+      if (!letter) { skip("compose_failed"); continue; }
+      const g = await gate();
+      if (g === "halt") { stop = true; skip("halted"); continue; }
+      if (g === "cap") { skip("daily_cap"); break; }
+      doneCompanies.add(a.company_norm);
+      const ok = await record({ companyNorm: a.company_norm, jobId: a.job_id, to: contact.email, sourceUrl: contact.source_url ?? `contact:${contact.source}`, subject: letter.subject, body: letter.body, kind: "app_followup", parentId: null, applicationId: a.id });
+      if (ok) res.appFollowUps++;
+    }
   }
 
   // ---- one follow-up per initial mail ----------------------------------------

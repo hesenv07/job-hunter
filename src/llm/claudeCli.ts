@@ -149,13 +149,24 @@ import { recordUsage, tokensToday } from "./usage.js";
 const requireDb = () => ({ getDb: _getDb });
 const requireSettings = () => ({ loadSettings: _loadSettings });
 
+/** Stages that act on the founder's behalf (apply, outreach, replies) and the profile they depend on. */
+export const ACTION_STAGES = new Set(["letter", "form_map", "email", "reply", "profile"]);
+/** Share of the daily budget that discovery work (scoring, CV review) may use: the rest is apply's reserve. */
+export const DISCOVERY_SHARE = 0.6;
+
+/** Daily cap for a stage: action stages may use the whole budget, discovery stages only DISCOVERY_SHARE. */
+export function stageCap(stage: string, budget: number): number {
+  return ACTION_STAGES.has(stage) ? budget : Math.round(budget * DISCOVERY_SHARE);
+}
+
 export function budgetHooks(db: () => import("../db/index.js").DB, cap: () => number): LlmHooks {
   return {
-    beforeCall: () => {
+    beforeCall: (stage) => {
       const c = cap();
       if (c > 0) {
         const used = tokensToday(db());
-        if (used >= c) throw new BudgetExceededError(used, c);
+        const limit = stageCap(stage, c);
+        if (used >= limit) throw new BudgetExceededError(used, limit);
       }
     },
     onUsage: (stage, model, usage, ok) => recordUsage(db(), stage, model, usage, ok),

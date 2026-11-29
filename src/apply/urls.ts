@@ -47,6 +47,9 @@ function greenhouse(job: ApplyJob, u: URL | null): string | null {
   if (u) id ??= u.searchParams.get("gh_jid");
   slug ??= job.atsCompany;
   if (!slugOk(slug) || !id || !/^\d+$/.test(id)) return null;
+  // Boards that live on the company's own careers site (?gh_jid=) redirect job-boards.greenhouse.io/<slug>/jobs/<id>
+  // off the ATS host; the embeddable form stays on greenhouse.io and is the same application.
+  if (u && !/(^|\.)greenhouse\.io$/.test(u.hostname)) return `https://job-boards.greenhouse.io/embed/job_app?for=${slug}&token=${id}`;
   return `https://job-boards.greenhouse.io/${slug}/jobs/${id}`;
 }
 

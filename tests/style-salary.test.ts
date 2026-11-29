@@ -126,7 +126,7 @@ describe("part-time exclusion", () => {
     expect(ruleScore(job({ tags: ["part-time"] }), profile, s).eligible).toBe(false);
     expect(ruleScore(job({ description: "This is a part-time position. TypeScript React" }), profile, s).eligible).toBe(false);
     expect(ruleScore(job({ description: "Full-time role; we also offer part-time options for parents. Work from anywhere in the world." }), profile, s).eligible).toBe(true);
-    expect(ruleScore(job({ title: "Engineer (Part-time)" }), profile, DEFAULT_SETTINGS).eligible).toBe(true);
+    expect(ruleScore(job({ title: "Engineer (Part-time)" }), profile, { ...DEFAULT_SETTINGS, excludePartTime: false }).eligible).toBe(true);
   });
 });
 

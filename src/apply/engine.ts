@@ -8,8 +8,8 @@ import { assertNotHalted, isHalted, KilledError } from "../core/killswitch.js";
 import { log } from "../core/log.js";
 import { launchBrowser, newApplicationContext, screenshot } from "./browser.js";
 import { isAllowedAtsUrl } from "./urls.js";
-import { BLOCKER_SCRIPT, SCAN_SCRIPT, STATE_SCRIPT } from "./pageScripts.js";
-import { describeAnswer, isPlaceholderOption, resolveQuestion, type Answer, type Question, type QuestionKind } from "./questions.js";
+import { BLOCKER_SCRIPT, OPTIONS_SCRIPT, ROOT_SCRIPT, SCAN_SCRIPT, STATE_SCRIPT } from "./pageScripts.js";
+import { describeAnswer, isPlaceholderOption, resolveQuestions, wantsCoverLetter, type Answer, type Question, type QuestionKind } from "./questions.js";
 import type { ApplyInput, ApplyResult } from "./types.js";
 
 export interface AdapterSpec {
@@ -30,7 +30,17 @@ export interface AdapterSpec {
 interface RawField {
   id: string; kind: QuestionKind; inputType: string; label: string; name: string; elId: string;
   placeholder: string; required: boolean; options: string[]; accept: string; maxLength: number; multiple: boolean;
+  /** File input of a "autofill from resume" parser (never used for the real upload). */
+  autofill?: boolean;
+  /** aria-controls of a combobox (its listbox id). */
+  controls?: string;
 }
+
+/** Per-action cap: a field that cannot be filled within a few seconds will not be filled in 30. */
+const ACTION_TIMEOUT_MS = 5_000;
+/** Whole-application budget (open, fill, submit). Overruns end as needs_founder, never as a half-filled submit. */
+export const APPLY_BUDGET_MS = 180_000;
+const SUBMIT_TEXT = /^\s*(submit|send)( (my |your |the )?application)?\s*$/i;
 
 const CONFIRM_TEXT = /thank you for (applying|your application|submitting)|thanks for applying|application (has been |was )?(successfully )?(submitted|received|sent)|we('ve| have) received your application|successfully submitted|your application is (in|complete)/i;
 const NEXT_BTN = /^(next|continue|next step|save and continue)\b/i;
@@ -38,6 +48,17 @@ const NEXT_BTN = /^(next|continue|next step|save and continue)\b/i;
 const fieldKey = (f: RawField) => f.id;
 const loc = (page: Page, f: RawField, opt?: number): Locator =>
   page.locator(`[data-jh-id="${f.id}"]${opt === undefined ? "" : `[data-jh-opt="${opt}"]`}`);
+
+/**
+ * Locator that survives a React re-mount: ATS resume parsers (Greenhouse job-boards) re-render the inputs
+ * after the CV upload, dropping our data-jh-id tag. Fall back to the element's own id / name.
+ */
+async function liveLoc(page: Page, f: RawField): Promise<Locator> {
+  const tagged = loc(page, f);
+  if ((await tagged.count()) > 0 || (!f.elId && !f.name)) return tagged;
+  const q = (v: string) => v.replace(/["\\]/g, "\\$&");
+  return page.locator(f.elId ? `[id="${q(f.elId)}"]` : `[name="${q(f.name)}"]`).first();
+}
 
 function acceptsFile(accept: string, file: string): boolean {
   const tokens = accept.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
@@ -69,37 +90,49 @@ async function pageState(page: Page, root: string): Promise<{ text: string; hasF
   catch { return { text: "", hasForm: true, invalid: [] }; }
 }
 
-async function pickRoot(page: Page, selector: string): Promise<string> {
-  for (const s of selector.split(",").map((x) => x.trim())) {
-    try { if (await page.locator(s).first().isVisible()) return s; } catch { /* next */ }
-  }
-  return "body";
+/**
+ * The visible candidate root holding the most form controls, or "body". `scan` targets exactly that
+ * (tagged) element; `state` is the plain selector it matched, still meaningful after a navigation.
+ */
+async function pickRoot(page: Page, selector: string): Promise<{ scan: string; state: string }> {
+  const sels = selector.split(",").map((x) => x.trim()).filter(Boolean);
+  try {
+    const r = (await page.evaluate(`${ROOT_SCRIPT}(${JSON.stringify(sels)})`)) as { n: number; sel: number };
+    return r.n > 0 ? { scan: '[data-jh-root="1"]', state: sels[r.sel] } : { scan: "body", state: "body" };
+  } catch { return { scan: "body", state: "body" }; }
 }
 
-async function readComboOptions(page: Page, l: Locator): Promise<string[]> {
+const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const optionLocator = (page: Page, f: RawField): Locator =>
+  f.controls ? page.locator(`[id="${f.controls.replace(/"/g, "")}"] [role="option"]`) : page.locator('[role="listbox"] [role="option"]:visible, [class*="select__option"]:visible, [role="option"]:visible');
+
+async function readComboOptions(page: Page, f: RawField): Promise<string[]> {
+  const l = await liveLoc(page, f);
   try {
     await l.click({ timeout: 3000 });
-    await page.waitForTimeout(200);
-    const opts = (await page.locator('[role="listbox"] [role="option"], [class*="select__option"], [role="option"]').allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean);
+    await page.waitForTimeout(250);
+    const controls = f.controls || (await l.getAttribute("aria-controls").catch(() => null)) || "";
+    if (controls) f.controls = controls;
+    const opts = (await page.evaluate(`${OPTIONS_SCRIPT}(${JSON.stringify(controls || null)})`)) as string[];
     await page.keyboard.press("Escape");
-    return [...new Set(opts)];
+    return opts;
   } catch { return []; }
 }
 
 async function applyAnswer(page: Page, f: RawField, a: Answer): Promise<boolean> {
   try {
     if (a.kind === "text") {
-      await loc(page, f).fill(a.value.length > 60 ? humanize(a.value) : stripDashes(a.value));
+      await (await liveLoc(page, f)).fill(a.value.length > 60 ? humanize(a.value) : stripDashes(a.value));
       return true;
     }
     if (a.kind === "check") {
-      await loc(page, f).setChecked(a.checked, { force: true });
+      await (await liveLoc(page, f)).setChecked(a.checked, { force: true });
       return true;
     }
     const wanted = a.kind === "option" ? [a.option] : a.options;
     for (const w of wanted) {
       if (f.kind === "select") {
-        await loc(page, f).selectOption({ label: w });
+        await (await liveLoc(page, f)).selectOption({ label: w });
       } else if (f.kind === "radio" || f.kind === "checkboxgroup") {
         const idx = f.options.indexOf(w);
         if (idx < 0) return false;
@@ -109,9 +142,27 @@ async function applyAnswer(page: Page, f: RawField, a: Answer): Promise<boolean>
         if (idx < 0) return false;
         await loc(page, f, idx).click();
       } else if (f.kind === "combobox") {
-        const l = loc(page, f);
+        const l = await liveLoc(page, f);
         await l.click();
-        await page.locator('[role="option"], [class*="select__option"]').filter({ hasText: w }).first().click({ timeout: 3000 });
+        const exact = new RegExp(`^\\s*${escRe(w)}\\s*$`, "i");
+        let opt = optionLocator(page, f).filter({ hasText: exact }).first();
+        if (!(await opt.isVisible().catch(() => false))) {
+          // long (virtualised) lists: type to filter, then pick the exact option
+          await l.pressSequentially(w.slice(0, 40), { delay: 15 }).catch(() => undefined);
+          await page.waitForTimeout(300);
+          opt = optionLocator(page, f).filter({ hasText: exact }).first();
+          if (!f.options.length && !(await opt.isVisible().catch(() => false))) {
+            // async search box: retype only the first part ("Baku" of "Baku, Azerbaijan") and take the best hit
+            const head = w.split(",")[0].trim();
+            if (head !== w) {
+              await l.fill("").catch(() => undefined);
+              await l.pressSequentially(head.slice(0, 40), { delay: 15 }).catch(() => undefined);
+              await page.waitForTimeout(800);
+            }
+            opt = optionLocator(page, f).filter({ hasText: new RegExp(escRe(head), "i") }).first();
+          }
+        }
+        await opt.click({ timeout: 3000 });
       }
     }
     return true;
@@ -132,9 +183,15 @@ function fileRole(f: RawField): FileRole {
 export async function runApplication(spec: AdapterSpec, input: ApplyInput, formUrl: string): Promise<ApplyResult> {
   const result: ApplyResult = { status: "failed", screenshots: [], answers: {}, unanswered: [], formUrl };
   const timeout = input.timeoutMs ?? 30_000;
+  const budgetMs = input.budgetMs ?? APPLY_BUDGET_MS;
+  const startedAt = Date.now();
+  const overBudget = () => Date.now() - startedAt > budgetMs;
   const jobId = input.job.id;
+  let watchdog: NodeJS.Timeout | null = null;
+  let watchdogFired = false;
+  let coverLetter = input.coverLetter;
   const tmp = mkdtempSync(join(tmpdir(), "jh-apply-"));
-  let browser;
+  let browser: import("playwright").Browser | undefined;
   let clicked = false;
   const shot = async (page: Page, step: string) => {
     const p = await screenshot(page, input.screenshotDir, jobId, step);
@@ -142,6 +199,7 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
   };
   const finish = (status: ApplyResult["status"], reason?: string): ApplyResult => {
     result.status = status;
+    result.coverLetterUsed = coverLetter;
     if (reason) result.reason = reason;
     log.info("apply: result", { job: jobId, ats: spec.ats, status, reason });
     return result;
@@ -153,6 +211,9 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
 
     browser = await launchBrowser({ headless: input.headless ?? true, channel: input.browserChannel });
     const ctx = await newApplicationContext(browser, timeout);
+    ctx.setDefaultTimeout(Math.min(timeout, input.actionTimeoutMs ?? ACTION_TIMEOUT_MS));
+    // Hard stop: a stuck page can never hold the run for hours. Never fires after the submit click.
+    watchdog = setTimeout(() => { if (!clicked) { watchdogFired = true; void browser?.close().catch(() => undefined as void); } }, budgetMs + 30_000);
     let blockedHost: string | null = null;
     // Abort any top-level navigation that leaves the ATS host (redirects included).
     await ctx.route("**/*", async (route) => {
@@ -190,16 +251,33 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
 
     // wait for the form
     let root = "body";
+    let stateRoot = "body";
     for (let i = 0; i < 20; i++) {
-      root = await pickRoot(page, spec.formSelector);
+      const r = await pickRoot(page, spec.formSelector);
+      root = r.scan; stateRoot = r.state;
       if (root !== "body") break;
       await page.waitForTimeout(500);
     }
     const initial = (await page.evaluate(`${SCAN_SCRIPT}(${JSON.stringify(root)})`)) as RawField[];
+    // Public addresses printed on the ATS page (e.g. "questions? recruiting@acme.com"): kept as contacts.
+    try {
+      const txt = (await page.evaluate("(document.body && document.body.innerText) || ''")) as string;
+      result.pageEmails = [...new Set((txt.match(/[a-z0-9][a-z0-9._%+-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi) ?? []).map((e) => e.toLowerCase()))].slice(0, 20);
+    } catch { /* best effort */ }
+    const budgetStop = async (): Promise<ApplyResult> => {
+      await shot(page, "time-budget");
+      return finish("needs_founder", `time budget (${Math.round(budgetMs / 1000)}s) exceeded while filling the form`);
+    };
+    const ensureLetter = async () => {
+      if (!coverLetter.trim() && input.coverLetterProvider) {
+        try { coverLetter = await input.coverLetterProvider(); } catch (e) { log.warn("apply: cover letter failed", { err: String((e as Error).message).slice(0, 120) }); }
+      }
+      return coverLetter;
+    };
     if (root === "body" && !initial.length) { await shot(page, "no-form"); return finish("needs_founder", "application form not found on page"); }
 
     const done = new Set<string>();
-    const ctxQ = { facts: input.facts, coverLetter: input.coverLetter, llm: input.llm, company: input.job.company, job: input.job };
+    const ctxQ = { facts: input.facts, coverLetter, llm: input.llm, company: input.job.company, job: input.job, mapCache: input.mapCache };
     let uploadedResume = false;
     const unanswered = new Set<string>();
 
@@ -211,6 +289,8 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
       // 1. files first (ATS may auto-parse and prefill)
       for (const f of fresh.filter((x) => x.kind === "file")) {
         done.add(fieldKey(f));
+        if (f.autofill) continue; // resume parsers overwrite typed fields; the real resume field is separate
+        if (overBudget()) return await budgetStop();
         const role = fileRole(f);
         const label = f.label || f.name || "file upload";
         if (role === "resume" || (role === "other" && !uploadedResume && f.required && /attach|upload|file|document/i.test(f.label + f.name))) {
@@ -223,8 +303,9 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
           result.answers[label] = "resume uploaded";
         } else if (role === "cover") {
           const txt = join(tmp, "cover-letter.txt");
-          if (input.coverLetter.trim() && /(^|,)\s*(\.txt|text\/plain|text\/\*)\s*(,|$)/i.test(f.accept || ",") ) {
-            writeFileSync(txt, input.coverLetter);
+          const txtOk = /(^|,)\s*(\.txt|text\/plain|text\/\*)\s*(,|$)/i.test(f.accept || ",");
+          if (txtOk && (f.required ? (await ensureLetter()).trim() : coverLetter.trim())) {
+            writeFileSync(txt, coverLetter);
             await loc(page, f).setInputFiles(txt);
             result.answers[label] = "cover letter uploaded (txt)";
           } else if (f.required) {
@@ -236,20 +317,39 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
       }
       if (uploadedResume && spec.settleAfterUploadMs && pass === 0) await page.waitForTimeout(spec.settleAfterUploadMs);
 
-      // 2. everything else
-      for (const f of fresh.filter((x) => x.kind !== "file")) {
+      // 2. everything else: read dropdown options, resolve all questions at once (one LLM call max), fill.
+      const rest = fresh.filter((x) => x.kind !== "file");
+      const qs: Question[] = [];
+      for (const f of rest) {
         done.add(fieldKey(f));
+        if (overBudget()) return await budgetStop();
         let options = f.options;
-        if (f.kind === "combobox") options = await readComboOptions(page, loc(page, f));
-        const q: Question = {
+        if (f.kind === "combobox") { options = await readComboOptions(page, f); f.options = options; }
+        qs.push({
           label: f.label, kind: f.kind, required: f.required,
           options: options.filter((o) => !isPlaceholderOption(o)),
           inputType: f.inputType, maxLength: f.maxLength || undefined,
           hints: [f.placeholder, f.name, f.elId].filter(Boolean),
-        };
+        });
+      }
+      // The cover letter is only written when a REQUIRED field needs it AND every other required field is
+      // answerable (otherwise the application parks anyway and the letter tokens are wasted).
+      ctxQ.coverLetter = coverLetter;
+      const resolved = await resolveQuestions(qs, ctxQ);
+      const coverIdx = qs.map((q, k) => (wantsCoverLetter(q) ? k : -1)).filter((k) => k >= 0);
+      const blocking = qs.some((q, k) => q.required && !resolved[k].answer && !coverIdx.includes(k) && q.kind !== "file");
+      if (!coverLetter.trim() && !blocking && coverIdx.some((k) => qs[k].required)) {
+        await ensureLetter();
+        for (const k of coverIdx) {
+          const q = qs[k];
+          if (!resolved[k].answer && coverLetter.trim() && !(q.maxLength && coverLetter.length > q.maxLength)) resolved[k] = { answer: { kind: "text", value: coverLetter }, source: "rule", factKey: "cover_letter" };
+        }
+      }
+      for (let k = 0; k < rest.length; k++) {
+        const f = rest[k];
+        if (overBudget()) return await budgetStop();
         const labelForReport = f.label || f.name || f.elId || f.kind;
-        const res = await resolveQuestion(q, ctxQ);
-        const a = res.answer;
+        const a = resolved[k].answer;
         const unusable = !a || (a.kind === "check" && !a.checked && f.required);
         if (unusable) {
           if (f.required) unanswered.add(labelForReport);
@@ -272,13 +372,24 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
       return finish("needs_founder", `required question(s) not answerable from profile facts: ${[...unanswered].join("; ").slice(0, 300)}`);
     }
 
-    // submit control
+    // submit control: the adapter's selector first, then any visible "Submit (application)" button
+    // (some ATS builds render a <button> without type=submit and without a <form>).
     let submitBtn: Locator | null = null;
-    const cands = page.locator(spec.submitSelector);
-    for (let i = 0; i < (await cands.count()); i++) {
-      const c = cands.nth(i);
-      if (await c.isVisible().catch(() => false)) { submitBtn = c; break; }
+    for (const sel of [spec.submitSelector, 'button, input[type="submit"], [role="button"]']) {
+      const cands = page.locator(sel);
+      const n = await cands.count();
+      for (let i = 0; i < n && !submitBtn; i++) {
+        const c = cands.nth(i);
+        if (!(await c.isVisible().catch(() => false))) continue;
+        if (sel !== spec.submitSelector) {
+          const t = ((await c.innerText().catch(() => "")) || (await c.getAttribute("value").catch(() => "")) || "").trim();
+          if (!SUBMIT_TEXT.test(t)) continue;
+        }
+        submitBtn = c;
+      }
+      if (submitBtn) break;
     }
+    if (overBudget()) return await budgetStop();
     if (!submitBtn) {
       const next = page.getByRole("button", { name: NEXT_BTN });
       await shot(page, "no-submit");
@@ -303,7 +414,7 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
     let lastInvalid: string[] = [];
     while (Date.now() < deadline) {
       await page.waitForTimeout(400);
-      const st = await pageState(page, root);
+      const st = await pageState(page, stateRoot);
       const urlChanged = page.url() !== urlBefore;
       const m = st.text.match(CONFIRM_TEXT);
       const sel = spec.confirmationSelector ? await page.locator(spec.confirmationSelector).first().isVisible().catch(() => false) : false;
@@ -321,9 +432,11 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
     await shot(page, "no-confirmation");
     return finish("unconfirmed", `submit clicked but no confirmation detected (may or may not have been sent; do not retry)${lastInvalid.length ? `; page shows: ${lastInvalid.join(" | ").slice(0, 250)}` : ""}`);
   } catch (e) {
+    if (watchdogFired && !clicked) return finish("needs_founder", `time budget (${Math.round(budgetMs / 1000)}s) exceeded: page stopped responding`);
     if (clicked) return finish("unconfirmed", `error after submit click: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160)}`);
     return finish("failed", `unexpected error: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)}`);
   } finally {
+    if (watchdog) clearTimeout(watchdog);
     try { await browser?.close(); } catch { /* ignore */ }
     try { rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ }
   }

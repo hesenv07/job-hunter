@@ -1,3 +1,4 @@
+import { listContacts } from "../outreach/contacts.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join, basename, extname, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -80,7 +81,7 @@ export function createApp(deps: ServerDeps): Hono {
     const one = (sql: string, ...a: unknown[]) => (db.prepare(sql).get(...a) as { n: number }).n;
     const apps = one("SELECT COUNT(*) n FROM applications WHERE dry_run = 0 AND status IN ('submitted','replied','interview','rejected','offer')");
     const emails = one("SELECT COUNT(*) n FROM outreach WHERE dry_run = 0 AND kind = 'initial' AND status IN ('sent','replied','bounced')");
-    const replies = one("SELECT COUNT(*) n FROM emails WHERE classification IN ('interview','rejection','question','other')");
+    const replies = one("SELECT COUNT(*) n FROM emails WHERE classification IN ('interview','rejection','question','other') AND (application_id IS NOT NULL OR outreach_id IS NOT NULL)");
     let claude = false;
     try { claude = existsSync(findClaude()) || !!execFileSync("which", ["claude"]).toString().trim(); } catch { claude = false; }
     const o: Overview = {
@@ -95,7 +96,7 @@ export function createApp(deps: ServerDeps): Hono {
         applied: one("SELECT COUNT(*) n FROM applications WHERE status = 'submitted' AND dry_run = 0 AND submitted_at >= ?", t0),
         needsFounder: one("SELECT COUNT(*) n FROM applications WHERE status = 'needs_founder'"),
         emailsSent: one("SELECT COUNT(*) n FROM outreach WHERE dry_run = 0 AND status IN ('sent','replied','bounced') AND sent_at >= ?", t0),
-        replies: one("SELECT COUNT(*) n FROM emails WHERE received_at >= ? AND classification IN ('interview','rejection','question','other')", t0),
+        replies: one("SELECT COUNT(*) n FROM emails WHERE received_at >= ? AND classification IN ('interview','rejection','question','other') AND (application_id IS NOT NULL OR outreach_id IS NOT NULL)", t0),
         interviews: one("SELECT COUNT(*) n FROM emails WHERE received_at >= ? AND classification = 'interview'", t0),
       },
       totals: {
@@ -176,6 +177,11 @@ export function createApp(deps: ServerDeps): Hono {
     const rows = db.prepare("SELECT o.*, COALESCE(j.company, o.company_norm) company FROM outreach o LEFT JOIN jobs j ON j.id = o.job_id ORDER BY o.id DESC LIMIT ? OFFSET ?").all(int(c.req.query("limit"), 100, 500), int(c.req.query("offset"), 0, 1e9)) as Record<string, any>[];
     const items: OutreachRow[] = rows.map((r) => ({ id: r.id, company: r.company, toEmail: r.to_email, emailSourceUrl: r.email_source_url, subject: r.subject, body: r.body, kind: r.kind, status: r.status, dryRun: !!r.dry_run, sentAt: r.sent_at, createdAt: r.created_at }));
     return c.json({ items, total } satisfies Paged<OutreachRow>);
+  });
+
+  /** Recruiter / HR contacts collected per company (job posts, ATS pages, careers pages, replies). Read-only. */
+  app.get("/api/contacts", (c) => {
+    return c.json(listContacts(db, { limit: int(c.req.query("limit"), 200, 1000), offset: int(c.req.query("offset"), 0, 1e9) }));
   });
 
   app.get("/api/replies", (c) => {

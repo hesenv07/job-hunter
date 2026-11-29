@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Senior Engineer @ Acme (fixture, Ashby 2026 markup)</title>
+<!-- Modelled on jobs.ashbyhq.com: no <form> element, an "Autofill from resume" pane whose file input parses the CV
+     and OVERWRITES typed fields, a field container .ashby-application-form-container, and a submit <button> without type. -->
+<style>body{font-family:sans-serif;max-width:720px;margin:2rem auto}.ashby-application-form-field-entry{margin:1rem 0}label{display:block;font-weight:600}
+.vh{clip-path:inset(50%);height:1px;overflow:hidden;position:absolute;width:1px}.ashby-application-form-autofill-pane{border:1px solid #ccc;padding:8px}</style></head>
+<body>
+<h1>Senior Engineer</h1>
+<div class="ashby-application-form-container">
+  <div class="ashby-application-form-autofill-pane">
+    <div class="ashby-application-form-autofill-input-root"><input type="file" class="vh" id="autofill">
+      <h3 class="ashby-application-form-autofill-input-title">Autofill from resume</h3><button class="_ctaButton">Upload file</button></div>
+  </div>
+  <div class="ashby-application-form-section-container">
+    <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="_systemfield_name">Name<span>*</span></label><input id="_systemfield_name" name="_systemfield_name" type="text" required></div>
+    <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="_systemfield_email">Email<span>*</span></label><input id="_systemfield_email" name="_systemfield_email" type="email" required></div>
+    <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="_systemfield_resume">Resume<span>*</span></label>
+      <div class="ashby-application-form-input-file"><input id="_systemfield_resume" type="file" class="vh"><button class="ashby-application-form-input-file-dropzone-upload">Upload File</button></div></div>
+    <div class="ashby-application-form-field-entry">
+      <label class="ashby-application-form-question-title">Would you need visa sponsorship?<span>*</span></label>
+      <div class="ashby-application-form-input-yesno"><button class="yn">Yes</button><button class="yn">No</button></div>
+    </div>
+    <div class="ashby-application-form-field-entry"><label class="ashby-application-form-question-title" for="f_why">Why do you want to work at Acme?<span>*</span></label><textarea id="f_why" name="f_why" required></textarea></div>
+  </div>
+  <button class="_button _primary ashby-application-form-submit-button">Submit Application</button>
+</div>
+<script>
+var state = { sponsor: "", autofill: "" };
+document.getElementById("autofill").addEventListener("change", function () {
+  state.autofill = "used";
+  setTimeout(function () { document.getElementById("_systemfield_name").value = ""; document.getElementById("_systemfield_email").value = ""; }, 200);
+});
+document.querySelectorAll(".yn").forEach(function (b) { b.addEventListener("click", function () { state.sponsor = b.textContent.trim(); }); });
+document.querySelector(".ashby-application-form-submit-button").addEventListener("click", function () {
+  var fd = new FormData();
+  ["_systemfield_name", "_systemfield_email", "f_why"].forEach(function (id) { fd.append(id, document.getElementById(id).value); });
+  fd.append("f_sponsor", state.sponsor);
+  if (state.autofill) fd.append("autofill", state.autofill);
+  var f = document.getElementById("_systemfield_resume").files[0];
+  if (f) fd.append("_systemfield_resume", f, f.name);
+  fetch("/submit/ashby", { method: "POST", body: fd, redirect: "manual" }).then(function () { location.href = "/ashby/confirmation.html"; });
+});
+</script>
+</body></html>

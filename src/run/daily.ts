@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
+import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import type { DB } from "../db/index.js";
 import { getDb, now, kvGet } from "../db/index.js";
@@ -19,6 +20,8 @@ import { writeCoverLetter } from "../cv/letter.js";
 import { ruleScore, llmScoreBatch, combine, type LlmScore } from "../match/score.js";
 import { jobContentHash, profileSummary, sha } from "../match/compact.js";
 import { cacheGet, cachePut, localDay } from "../llm/usage.js";
+import { kvSet } from "../db/index.js";
+import { siteFromJobText } from "../outreach/discover.js";
 import { BudgetExceededError } from "../llm/types.js";
 import { upsertJobs, rowToPosting, type JobRowDb } from "./jobsRepo.js";
 import { fetchAllSources } from "../sources/index.js";
@@ -30,6 +33,7 @@ import { getGmailAppPassword } from "../mail/secrets.js";
 import { buildDailySummary, instantAlert } from "../notify/summary.js";
 import { sendTelegram } from "../notify/telegram.js";
 import { notify } from "../notify/macos.js";
+import { harvestContacts } from "../outreach/contacts.js";
 
 export interface RunOptions {
   dryRun?: boolean;          // CLI --dry-run (OR'ed with settings.dryRun)
@@ -49,6 +53,21 @@ export interface RunStats {
   needsFounder: number; failed: number; emailsSent: number; emailsDry: number; replies: number;
   perSource: Record<string, { count: number; ms: number; error?: string }>;
   cvScore?: number; llmScored?: number; llmCacheHits?: number; topMatches: { id: number; title: string; company: string; score: number; source: string; location: string; url: string }[];
+}
+
+/**
+ * macOS: keep the Mac awake for the duration of a run. The first live run took 3.5 hours because the Mac
+ * idle-slept between steps (every browser action then "timed out" on wake). caffeinate -w <pid> exits
+ * by itself when this process ends. No-op elsewhere or when caffeinate is missing.
+ */
+function keepAwake(): ChildProcess | null {
+  if (process.platform !== "darwin" || process.env.JOB_HUNTER_NO_CAFFEINATE === "1") return null;
+  try {
+    const c = spawn("/usr/bin/caffeinate", ["-i", "-m", "-s", "-w", String(process.pid)], { stdio: "ignore", detached: false });
+    c.on("error", () => undefined);
+    c.unref();
+    return c;
+  } catch { return null; }
 }
 
 function acquireLock(): boolean {
@@ -96,6 +115,7 @@ export async function runDaily(opts: RunOptions = {}): Promise<{ runId: number |
   if (!acquireLock()) return { runId: null, status: "already_running", stats: null };
 
   const dryRun = !!opts.dryRun || settings.dryRun;
+  const awake = keepAwake();
   const runId = Number(db.prepare("INSERT INTO runs(started_at, dry_run, status) VALUES (?,?, 'running')").run(now(), dryRun ? 1 : 0).lastInsertRowid);
   const stats: RunStats = { found: 0, newJobs: 0, scored: 0, aboveThreshold: 0, applied: 0, dryRunApplied: 0, needsFounder: 0, failed: 0, emailsSent: 0, emailsDry: 0, replies: 0, perSource: {}, topMatches: [] };
   const saveStats = () => db.prepare("UPDATE runs SET stats_json = ? WHERE id = ?").run(JSON.stringify(stats), runId);
@@ -158,12 +178,18 @@ export async function runDaily(opts: RunOptions = {}): Promise<{ runId: number |
         const gmailReady = !!settings.gmailAddress && !!getGmailAppPassword(settings.gmailAddress);
         if (!gmailReady && !dryRun) log.warn("outreach skipped: Gmail not set up (npm run setup:gmail)");
         else {
-          const candidates = (db.prepare(`SELECT * FROM jobs WHERE status IN ('scored') AND eligible = 1 AND score >= ? AND score_llm IS NOT NULL ORDER BY score DESC LIMIT 60`).all(settings.scoreThreshold) as JobRowDb[])
+          // Same bar as auto-apply (LLM confirmation is a soft signal, not a gate). Only jobs we cannot apply to
+          // via an ATS form, and only those with a company site we can trust (given by the source, or the
+          // company's own domain named in the posting): without one, discovery can never find an address.
+          const candidates = (db.prepare(`SELECT * FROM jobs WHERE status IN ('scored') AND eligible = 1 AND score >= ? ORDER BY (score_llm IS NOT NULL) DESC, score DESC LIMIT 300`).all(settings.scoreThreshold) as JobRowDb[])
             .filter((j) => !canAutoApply(jobForApply(j)))
-            .map((j) => ({ jobId: j.id, company: j.company, companyUrl: j.company_url, title: j.title, description: j.description, url: j.url, score: j.score ?? 0 }));
+            .map((j) => ({ jobId: j.id, company: j.company, companyUrl: j.company_url || siteFromJobText(j.company, j.description), title: j.title, description: j.description, url: j.url, score: j.score ?? 0 }))
+            .filter((c) => !!c.companyUrl)
+            .slice(0, 60);
           const r = await runOutreach(db, llm, settings, { runId, dryRun, cvPath: cv.cv.path, cvVersionId: cv.versionId, profile, facts, candidates });
           stats.emailsSent = r.sent;
           stats.emailsDry = r.dryRun;
+          audit(db, "outreach.summary", { runId, dryRun, detail: { candidates: candidates.length, sent: r.sent, dryRun: r.dryRun, followUps: r.followUps, skipped: r.skipped } });
         }
         saveStats();
       }
@@ -173,7 +199,7 @@ export async function runDaily(opts: RunOptions = {}): Promise<{ runId: number |
     if (!opts.noInbox && settings.gmailAddress && getGmailAppPassword(settings.gmailAddress) && llm) {
       try {
         const r = await processInbox(db, llm, {});
-        stats.replies = r.processed;
+        stats.replies = r.replies; // human replies to our applications/outreach, not every inbox message
         for (const a of r.alerts) if (a.cls === "interview" || a.cls === "question") await instantAlert(db, a).catch(() => undefined);
       } catch (e) { log.warn(`inbox failed: ${(e as Error).message}`); }
     }
@@ -185,6 +211,7 @@ export async function runDaily(opts: RunOptions = {}): Promise<{ runId: number |
     db.prepare("UPDATE runs SET finished_at = ?, status = ?, stats_json = ?, error = ? WHERE id = ?").run(now(), status, JSON.stringify(stats), error, runId);
     audit(db, "run.finish", { runId, dryRun, detail: { status, stats: { ...stats, perSource: undefined, topMatches: undefined } } });
     releaseLock();
+    try { awake?.kill(); } catch { /* ignore */ }
   }
   try { applyRetention(); } catch { /* best effort */ }
 
@@ -216,19 +243,51 @@ async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: 
     const status = !rs.eligible ? "ineligible" : rs.score >= s.scoreThreshold ? "scored" : "below_threshold";
     upd.run(rs.score, rs.score, null, JSON.stringify(rs.reasons), rs.eligible ? 1 : 0, status, r.id);
   }
-  // LLM shortlist (token budget): jobs that PASSED all rules, first seen in the last 3 days, not yet LLM-scored,
-  // top N by rule score. Identical postings (same content hash, same profile) reuse the cached LLM score.
+  // Founder: only jobs posted in the last MAX_JOB_AGE_DAYS (posted_at, else first_seen_at). Older ones are
+  // skipped as 'stale' before any LLM token, application or e-mail is spent on them.
+  const open = db.prepare("SELECT id, posted_at, first_seen_at, score_reasons_json FROM jobs WHERE status IN ('scored','below_threshold')").all() as Pick<JobRowDb, "id" | "posted_at" | "first_seen_at" | "score_reasons_json">[];
+  const markStale = db.prepare("UPDATE jobs SET status = 'skipped', score_reasons_json = ? WHERE id = ?");
+  for (const r of open) {
+    if (!isStale(r)) continue;
+    let reasons: string[] = [];
+    try { reasons = JSON.parse(r.score_reasons_json ?? "[]"); } catch { /* ignore */ }
+    markStale.run(JSON.stringify([`stale: posted more than ${MAX_JOB_AGE_DAYS} days ago`, ...reasons].slice(0, 8)), r.id);
+  }
+  // Re-evaluate the open backlog (still listed in the last 14 days) with today's rules and threshold, so a
+  // settings or scoring change takes effect on jobs found earlier too. Rules only: no LLM tokens.
+  const backlogSince = new Date(Date.now() - 14 * 86400000).toISOString();
+  const backlog = db.prepare("SELECT * FROM jobs WHERE status IN ('scored','below_threshold') AND last_seen_at >= ? AND first_run_id IS NOT ?").all(backlogSince, runId) as JobRowDb[];
+  for (const r of backlog) {
+    const job = rowToPosting(r);
+    if (r.score_llm !== null) {
+      const status = (r.score ?? 0) >= s.scoreThreshold ? "scored" : "below_threshold";
+      if (status !== r.status) upd.run(r.score, r.score_rule, r.score_llm, r.score_reasons_json, r.eligible, status, r.id);
+      continue;
+    }
+    if (isBlacklisted(s, job)) { upd.run(0, 0, null, JSON.stringify(["blacklisted"]), 0, "blacklisted", r.id); continue; }
+    const rs = ruleScore(job, profile, s, facts);
+    const status = !rs.eligible ? "ineligible" : rs.score >= s.scoreThreshold ? "scored" : "below_threshold";
+    if (status !== r.status || rs.score !== r.score) upd.run(rs.score, rs.score, null, JSON.stringify(rs.reasons), rs.eligible ? 1 : 0, status, r.id);
+  }
+  // LLM shortlist (token budget). Backlog-aware: any rule-passing job seen in the last 14 days that the LLM has
+  // not looked at yet, ACTIONABLE ones only (ATS form we can fill, or a company site for outreach), ordered
+  // ATS-appliable first, then rule score, then freshness. Identical postings reuse the cached LLM score.
   const profileKey = jobContentHashProfile(profile);
-  const since = new Date(Date.now() - 3 * 86400000).toISOString();
-  const pool = db.prepare(`SELECT * FROM jobs WHERE eligible = 1 AND score_llm IS NULL AND status IN ('scored','below_threshold') AND score >= ? AND first_seen_at >= ? ORDER BY score DESC LIMIT 500`)
-    .all(s.scoreThreshold - 15, since) as JobRowDb[];
+  const since = new Date(Date.now() - 14 * 86400000).toISOString();
+  const poolRows = db.prepare(`SELECT * FROM jobs WHERE eligible = 1 AND score_llm IS NULL AND status IN ('scored','below_threshold') AND score >= ? AND last_seen_at >= ? ORDER BY score DESC, first_seen_at DESC LIMIT 2000`)
+    .all(Math.max(0, s.scoreThreshold - 10), since) as JobRowDb[];
+  const actionable = (r: JobRowDb): 0 | 1 | 2 => (canAutoApply(jobForApply(r)) ? 2 : r.company_url || siteFromJobText(r.company, r.description) ? 1 : 0);
+  const pool = poolRows.map((r) => ({ r, a: actionable(r) })).filter((x) => x.a > 0)
+    .sort((x, y) => y.a - x.a || (y.r.score ?? 0) - (x.r.score ?? 0) || y.r.first_seen_at.localeCompare(x.r.first_seen_at)).map((x) => x.r);
   const setHash = db.prepare("UPDATE jobs SET content_hash = ? WHERE id = ?");
   const applyLlm = (it: { row: JobRowDb; rule: ReturnType<typeof ruleScore> }, l: LlmScore) => {
     const c = combine(it.rule, l);
     const status = !c.eligible ? "ineligible" : c.score >= s.scoreThreshold ? "scored" : "below_threshold";
     upd.run(c.score, it.rule.score, l.score, JSON.stringify(c.reasons), c.eligible ? 1 : 0, status, it.row.id);
   };
-  const scoredToday = (db.prepare("SELECT COUNT(*) n FROM llm_usage WHERE day = ? AND stage = 'scoring'").get(localDay()) as { n: number }).n * 10;
+  // Jobs actually sent to the LLM today (all runs of the local day), not "calls x 10".
+  const dayKey = `llm_jobs_scored:${localDay()}`;
+  const scoredToday = Number(kvGet(db, dayKey) ?? 0);
   let budgetLeft = Math.max(0, s.llmJobsPerDay - scoredToday);
   for (const r of pool) {
     const job = rowToPosting(r);
@@ -249,6 +308,7 @@ async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: 
         const batch = batches[bi++];
         try {
           const res = await llmScoreBatch(llm, batch.map((x) => x.job), profile);
+          kvSet(db, dayKey, String(Number(kvGet(db, dayKey) ?? 0) + batch.length));
           res.forEach((l, k) => {
             if (!l) return;
             cachePut(db, `score:${batch[k].hash}:${profileKey}`, l);
@@ -267,6 +327,16 @@ async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: 
   audit(db, "jobs.scored", { runId, detail: { scored: stats.scored, refined: refine.length, cacheHits: stats.llmCacheHits ?? 0, aboveThreshold: stats.aboveThreshold } });
 }
 
+/** Founder rule: never apply to / e-mail about postings older than this. */
+export const MAX_JOB_AGE_DAYS = 30;
+
+/** Posted more than MAX_JOB_AGE_DAYS ago (posted_at when known and sane, else first_seen_at). */
+export function isStale(r: { posted_at: string | null; first_seen_at: string }, nowMs = Date.now()): boolean {
+  const posted = r.posted_at ? Date.parse(r.posted_at) : NaN;
+  const t = Number.isFinite(posted) && posted <= nowMs + 86400000 ? posted : Date.parse(r.first_seen_at);
+  return Number.isFinite(t) && nowMs - t > MAX_JOB_AGE_DAYS * 86400000;
+}
+
 function jobContentHashProfile(p: CandidateProfile): string {
   return sha(profileSummary(p));
 }
@@ -283,12 +353,16 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     log.warn("auto-apply skipped: needs CV and profile-facts.yaml");
     return;
   }
-  // With an LLM available, only act on jobs whose score the LLM confirmed (rules alone over-match).
-  const confirmed = llm ? "AND score_llm IS NOT NULL" : "";
-  const candidates = db.prepare(`SELECT * FROM jobs WHERE status = 'scored' AND eligible = 1 AND score >= ? ${confirmed} ORDER BY score DESC LIMIT 200`).all(s.scoreThreshold) as JobRowDb[];
+  // Founder: high volume. LLM confirmation is a soft signal (LLM-confirmed jobs go first, and a job the LLM
+  // judged ineligible is already out), never a gate: rule-passing jobs are applied to when the LLM budget is out.
+  const candidates = db.prepare(`SELECT * FROM jobs WHERE status = 'scored' AND eligible = 1 AND score >= ? ORDER BY (score_llm IS NOT NULL) DESC, score DESC, first_seen_at DESC LIMIT 400`).all(s.scoreThreshold) as JobRowDb[];
+  const mapCache = { get: (k: string) => cacheGet<unknown>(db, k), put: (k: string, v: unknown) => cachePut(db, k, v) };
   const insApp = db.prepare(`INSERT INTO applications(job_id, company_norm, role_norm, cv_version_id, run_id, method, status, dry_run, cover_letter, answers_json, screenshots_json, needs_reason, error, created_at, submitted_at, updated_at)
     VALUES (?,?,?,?,?,'ats',?,?,?,?,?,?,?,?,?,?)`);
   let planned = 0;
+  // Companies touched in THIS run: a dry run mimics the company cooldown a live submit would start, and a
+  // company whose form parked as needs_founder is not retried with its other roles today (same questions).
+  const touched = new Set<string>();
   for (const r of candidates) {
     if (isHalted().halted) throw new KilledError();
     const job = jobForApply(r);
@@ -297,25 +371,35 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     if (dryRun && planned >= s.caps.applicationsPerDay) break;
     const blocked = companyContactBlocked(db, r.company, r.title, s.caps.sameCompanyCooldownDays);
     if (blocked) { db.prepare("UPDATE jobs SET status = 'skipped' WHERE id = ?").run(r.id); audit(db, "apply.skip", { runId, target: `${r.company} — ${r.title}`, detail: { reason: blocked } }); continue; }
+    if (touched.has(r.company_norm)) { audit(db, "apply.skip", { runId, target: `${r.company} — ${r.title}`, detail: { reason: "company_already_in_run" } }); continue; }
     planned++;
-    // one letter per company + role + CV version (reused across reposts/sources)
+    // One letter per company + role + CV version + rules (reused across reposts/sources). Written LAZILY:
+    // only when the form has a required cover-letter / "why us" field (most forms do not; token budget).
     const letterKey = `letter:${r.company_norm}|${r.role_norm}|${cv.versionId}|${sha(JSON.stringify([facts.writing_rules ?? [], facts.forbidden_claims ?? []]))}`; // rules change => new letter
-    let letter = cacheGet<string>(db, letterKey);
-    if (!letter) {
+    const cachedLetter = cacheGet<string>(db, letterKey) ?? "";
+    const coverLetterProvider = async (): Promise<string> => {
+      let letter: string;
       try { letter = await writeCoverLetter(llm, r, profile, cv.text, facts); }
       catch (e) { if (e instanceof BudgetExceededError) letter = await writeCoverLetter(null, r, profile, cv.text, facts); else throw e; }
       cachePut(db, letterKey, letter);
-    }
+      return letter;
+    };
     audit(db, "apply.attempt", { runId, dryRun, target: `${r.company} — ${r.title}`, detail: { jobId: r.id, ats: r.ats, score: r.score } });
     let res;
     try {
-      res = await applyToJob({ job, facts, cvPath: cv.cv.path, coverLetter: letter, dryRun, screenshotDir: paths.screenshots, browserChannel: s.browserChannel, llm: llm ?? undefined });
+      res = await applyToJob({ job, facts, cvPath: cv.cv.path, coverLetter: cachedLetter, coverLetterProvider, mapCache, dryRun, screenshotDir: paths.screenshots, browserChannel: s.browserChannel, llm: llm ?? undefined });
     } catch (e) {
       if (e instanceof KilledError) throw e;
-      res = { status: "failed" as const, reason: (e as Error).message.slice(0, 300), screenshots: [], answers: {}, unanswered: [], formUrl: r.apply_url ?? r.url };
+      res = { status: "failed" as const, reason: (e as Error).message.slice(0, 300), screenshots: [], answers: {}, unanswered: [], formUrl: r.apply_url ?? r.url, pageEmails: [] as string[] };
     }
+    // Hiring contacts printed in the job post or on the ATS page (public sources only).
+    try {
+      harvestContacts(db, r.company, r.description, "job_text", r.url);
+      harvestContacts(db, r.company, (res.pageEmails ?? []).join(" "), "ats_page", res.formUrl);
+    } catch (e) { log.warn(`contacts: ${(e as Error).message}`); }
     const t = now();
-    insApp.run(r.id, r.company_norm, r.role_norm, cv.versionId, runId, res.status, dryRun ? 1 : 0, letter, JSON.stringify(res.answers ?? {}),
+    const letter = ("coverLetterUsed" in res ? res.coverLetterUsed : undefined) ?? cachedLetter;
+    insApp.run(r.id, r.company_norm, r.role_norm, cv.versionId, runId, res.status, dryRun ? 1 : 0, letter || null, JSON.stringify(res.answers ?? {}),
       JSON.stringify((res.screenshots ?? []).map((p: string) => p.split("/").pop())), res.status === "needs_founder" ? res.reason ?? null : null,
       res.status === "failed" ? res.reason ?? null : null, t, res.status === "submitted" || res.status === "dry_run" || res.status === "unconfirmed" ? t : null, t);
     const jobStatus = res.status === "submitted" || res.status === "unconfirmed" ? "applied" : res.status === "needs_founder" ? "needs_founder" : res.status === "dry_run" ? "scored" : "skipped";
@@ -323,6 +407,7 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     if (res.status === "submitted") { stats.applied++; db.prepare("UPDATE companies SET last_applied_at = ? WHERE name_norm = ?").run(t, r.company_norm); }
     if (res.status === "dry_run") stats.dryRunApplied++;
     if (res.status === "needs_founder") stats.needsFounder++;
+    if (res.status === "needs_founder" || res.status === "dry_run" || res.status === "submitted" || res.status === "unconfirmed") touched.add(r.company_norm);
     if (res.status === "failed") stats.failed++;
     if (res.status === "unconfirmed") stats.needsFounder++;
     audit(db, `apply.${res.status}`, { runId, dryRun, target: `${r.company} — ${r.title}`, detail: { jobId: r.id, reason: res.reason ?? null, formUrl: res.formUrl } });

@@ -8,9 +8,16 @@ import { log } from "../core/log.js";
 import { normCompany } from "../core/normalize.js";
 import { classifyReply, type Classification } from "./classify.js";
 import { fetchMessagesSince, type IncomingEmail } from "./imap.js";
+import { saveContact } from "../outreach/contacts.js";
 
 export interface InboxAlert { company: string; cls: string; subject: string; summary: string }
-export interface InboxResult { processed: number; byClass: Record<string, number>; alerts: InboxAlert[] }
+/** processed = every new inbox message looked at; replies = human replies linked to OUR applications/outreach. */
+export interface InboxResult { processed: number; replies: number; byClass: Record<string, number>; alerts: InboxAlert[] }
+
+/** Job boards / aggregators: their mail mentions company names but is never a reply to us. */
+const AGGREGATOR = /(^|\.)(glassdoor\.com|linkedin\.com|indeed\.com|ziprecruiter\.com|monster\.com|wellfound\.com|angel\.co|otta\.com|welcometothejungle\.com|himalayas\.app|remoteok\.com|weworkremotely\.com|remotive\.com|jobicy\.com|arbeitnow\.com|relocate\.me|stepstone\.[a-z.]+|xing\.com|hh\.ru|substack\.com|medium\.com|google\.com|github\.com)$/;
+/** Application statuses that mean something was actually sent to the company. */
+const SENT_APP = "('submitted','unconfirmed','replied','interview','rejected','offer')";
 
 type OutreachRow = { id: number; company_norm: string; application_id: number | null; to_email: string; status: string; message_id: string | null };
 type AppRow = { id: number; company_norm: string; status: string; outcome: string | null };
@@ -33,7 +40,7 @@ function linkEmail(db: DB, e: IncomingEmail): Link {
       if (a) return a;
     }
     if (!c) return null;
-    return (db.prepare(`${APP} WHERE company_norm = ? AND status NOT IN ('failed','skipped','queued') ORDER BY created_at DESC LIMIT 1`).get(c) as AppRow | undefined) ?? null;
+    return (db.prepare(`${APP} WHERE company_norm = ? AND dry_run = 0 AND status IN ${SENT_APP} ORDER BY created_at DESC LIMIT 1`).get(c) as AppRow | undefined) ?? null;
   };
 
   // 1. Threading headers
@@ -49,6 +56,8 @@ function linkEmail(db: DB, e: IncomingEmail): Link {
     const o = rows.find((r) => hay.includes(r.to_email.toLowerCase()));
     return o ? { outreach: o, app: appFor(o, o.company_norm), companyNorm: o.company_norm } : none;
   }
+  // Job-board / aggregator mail (alerts, newsletters) is never a reply, whatever company it names.
+  if (AGGREGATOR.test(e.fromDomain)) return none;
   // 2. Sender domain == company domain / outreach recipient domain
   if (e.fromDomain && !FREE_MAIL.has(e.fromDomain)) {
     const rows = db.prepare(`${OUT} WHERE status IN ('sent','replied') AND dry_run = 0 ORDER BY id DESC LIMIT 500`).all() as OutreachRow[];
@@ -62,7 +71,8 @@ function linkEmail(db: DB, e: IncomingEmail): Link {
     }
   }
   // 3. Company name in sender domain label or subject
-  const apps = db.prepare("SELECT DISTINCT company_norm FROM applications WHERE status NOT IN ('failed','skipped','queued') LIMIT 500").all() as { company_norm: string }[];
+  // Only companies we actually applied to (a parked needs_founder/dry-run application was never sent).
+  const apps = db.prepare(`SELECT DISTINCT company_norm FROM applications WHERE dry_run = 0 AND status IN ${SENT_APP} LIMIT 500`).all() as { company_norm: string }[];
   const subj = ` ${normCompany(e.subject)} `;
   const label = e.fromDomain.split(".").slice(0, -1).join("").replace(/[^a-z0-9]/g, "");
   const names = apps.map((a) => a.company_norm).filter((n) => n.length >= 3).sort((a, b) => b.length - a.length);
@@ -121,6 +131,10 @@ function applyOutcome(db: DB, e: IncomingEmail, c: Classification, link: Link, r
     suppress(db, o.to_email, "replied");
   }
   if (o || app) suppress(db, e.from, "replied");
+  if ((o || app) && link.companyNorm) {
+    const name = companyName(db, link.companyNorm, link.companyNorm);
+    saveContact(db, { company: name, email: e.from, source: "reply", sourceUrl: null });
+  }
   if (app) {
     if (c.cls === "interview") {
       db.prepare("UPDATE applications SET status = 'interview', outcome = 'interview', outcome_at = ?, updated_at = ? WHERE id = ?").run(ts, ts, app.id);
@@ -144,7 +158,7 @@ export async function processInbox(
   llm: LlmClient,
   opts: { since?: Date; fetcher?: (since: Date) => Promise<IncomingEmail[]> } = {},
 ): Promise<InboxResult> {
-  const res: InboxResult = { processed: 0, byClass: {}, alerts: [] };
+  const res: InboxResult = { processed: 0, replies: 0, byClass: {}, alerts: [] };
   const lastKv = kvGet(db, "mail_last_checked");
   const since = opts.since ?? (lastKv ? new Date(Date.parse(lastKv) - 86_400_000) : new Date(Date.now() - 14 * 86_400_000));
   const startedAt = now();
@@ -173,6 +187,7 @@ export async function processInbox(
         if (r.changes && act) applyOutcome(db, e, c, link, res);
       })();
       res.processed++;
+      if (act && (link.outreach || link.app) && c.cls !== "auto_ack" && c.cls !== "bounce") res.replies++;
       const key = act ? c.cls : "unlinked";
       res.byClass[key] = (res.byClass[key] ?? 0) + 1;
     } catch (err) {

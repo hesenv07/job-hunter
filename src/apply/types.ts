@@ -32,6 +32,14 @@ export interface ApplyInput {
   llm?: LlmClient;
   headless?: boolean;
   timeoutMs?: number;
+  /** Per-action (fill/click) timeout cap, default 5s. */
+  actionTimeoutMs?: number;
+  /** Whole-application time budget, default 3 minutes. */
+  budgetMs?: number;
+  /** Lazily writes the cover letter, only called when a required field needs it (token budget). */
+  coverLetterProvider?: () => Promise<string>;
+  /** Persistent cache for LLM question mappings. */
+  mapCache?: import("./questions.js").MapCache;
 }
 
 /**
@@ -50,4 +58,8 @@ export interface ApplyResult {
   unanswered: string[];
   confirmationText?: string;
   formUrl: string;
+  /** E-mail addresses printed on the ATS page (contacts store). */
+  pageEmails?: string[];
+  /** The cover letter text actually available/used (may be empty when no field needed one). */
+  coverLetterUsed?: string;
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { EducationFact, LanguageFact, ProfileFacts } from "../types.js";
 import { stripTodos } from "../config/facts.js";
 import { convert, noDashes, onsiteEstimate } from "./marketSalary.js";
@@ -41,7 +42,11 @@ export interface AnswerContext {
   company?: string;
   /** The job being applied to (salary strategy, how-did-you-hear). */
   job?: AnswerJob;
+  /** Persistent cache for LLM question->fact-key mappings (same question text is never mapped twice). */
+  mapCache?: MapCache;
 }
+
+export interface MapCache { get(key: string): unknown; put(key: string, value: unknown): void }
 
 export interface AnswerJob {
   title?: string; location?: string; remote?: boolean | null;
@@ -162,6 +167,8 @@ function build(q: Question, f: Fact): Answer | null {
       return uniq.length ? { kind: "options", options: uniq } : null;
     }
     case "select": case "radio": case "buttons": case "combobox": {
+      // Async search comboboxes (e.g. "Location (City)") show no options until you type: type the fact text.
+      if (q.kind === "combobox" && !opts.length && f.bool === undefined && (f.text ?? "").trim()) return { kind: "option", option: f.text!.trim() };
       const o = f.bool !== undefined
         ? chooseOption(opts, { bool: f.bool })
         : chooseOption(opts, { text: f.text ?? (f.num !== undefined ? String(f.num) : undefined), list: f.list });
@@ -202,6 +209,8 @@ const TERMS_ACK = /terms of (service|use)|terms and conditions|\bthe terms\b|\bt
 const COVER_RE = /^why\b|(made|makes) you (want|curious|interested|apply)|want to (work|join) (at|with|us)|cover letter|why (do you|would you|are you|us\b|this|our|work|join)|motivation|motivated|additional information|anything else|tell us (more )?about (yourself|you)|introduce yourself|message (to|for) (the )?(hiring|team|recruiter)|what (interests|excites|attracts) you|a bit about yourself|\babout you\b|\bnotes?\b|comments?\b|why.*(interested|apply)/;
 const EEO_RE = /\b(gender|sex)\b|\brace\b|ethnic|hispanic|latino|veteran|military|disabilit|sexual orientation|transgender|lgbt|protected (class|veteran)|demographic|self identif|\bsexuality\b/;
 const AUTH_PHRASE = /authori[sz]ed|authori[sz]ation|eligible to work|legally (able|entitled|permitted|allowed|work)|right to work|work permit|permission to work|allowed to work|legal right/;
+const RESIDENCE_PHRASE = /country (you|where you|in which you) (currently )?(reside|live|are based|are located)|(current )?country of residence|where you (currently )?(live|reside)/;
+const ROLE_COUNTRY_PHRASE = /country (where|in which) (this|the) (role|position|job) is (located|based)|country of (this|the) (role|position|job)|in the country (for which|where) you are applying|country (where|in which) you are applying|country you are applying (to|for|in)|location of (this|the) (role|position)/;
 const WITHOUT_SPONSOR = /without (the need for |requiring |needing |any )?(visa )?sponsor|no (visa )?sponsorship (needed|required)/;
 
 type Extra = { company?: string; job?: AnswerJob };
@@ -412,10 +421,18 @@ const RULES: Rule[] = [
   // authorization / sponsorship before "location"-ish rules (they mention countries)
   {
     name: "work_authorization",
-    test: (n) => AUTH_PHRASE.test(n) || (/sponsor|\bvisa\b/.test(n)),
-    resolve: (f, n) => {
+    test: (n) => AUTH_PHRASE.test(n) || (/sponsor|sponorship|\bvisa\b/.test(n)),
+    resolve: (f, n, _q, x) => {
       const authPhrased = AUTH_PHRASE.test(n);
-      const region = detectRegion(n);
+      let region = detectRegion(n);
+      // "the country you currently reside in" -> where the candidate lives (citizens are authorized there)
+      if (!region && RESIDENCE_PHRASE.test(n) && f.current_country) {
+        region = norm(f.current_country);
+        if (authPhrased && citizenOf(f, region)) return { key: "citizenship", bool: true };
+        if (!authPhrased && citizenOf(f, region)) return { key: "citizenship", bool: false }; // no sponsorship needed at home
+      }
+      // "the country where this role is located" -> the job's country
+      if (!region && ROLE_COUNTRY_PHRASE.test(n) && x.job?.location) region = detectRegion(norm(x.job.location));
       const rec = region ? lookupAuth(f, region) : null;
       const authorized = rec ? parseAuthorized(rec.value) : null;
       if (authPhrased) {
@@ -549,6 +566,18 @@ const RULES: Rule[] = [
       if (/\b(school|university|college|institution)\b/.test(n)) return str("education", e.school);
       if (!e.degree) return null;
       return { key: "education", text: e.degree, list: degreeVariants(e.degree) };
+    },
+  },
+  {
+    // "Are you (currently) located/based in the US?" -> compare with where the candidate lives
+    name: "located_in",
+    test: (n, q) => isBoolish(q) && /^(are|do) you (currently )?(located|based|living|residing|reside|live) in\b/.test(n) && !!detectRegion(n),
+    resolve: (f, n) => {
+      const region = detectRegion(n);
+      if (!region || !f.current_country) return null;
+      const here = norm(f.current_country);
+      const names = ALIASES[region] ?? [region];
+      return { key: "current_country", bool: names.includes(here) || (region === "eu" && EU_MEMBERS.includes(here)) };
     },
   },
   {
@@ -697,7 +726,7 @@ const MAP_SYSTEM = `You map ONE job-application screening question to ONE key of
 You never write answers. You only return the fact key (exactly as listed) that truthfully answers the question, or null when no listed key clearly answers it.
 For choice questions you may also return the option label (exactly as listed) that corresponds to the fact, or null.`;
 
-async function resolveWithLlm(q: Question, ctx: AnswerContext): Promise<{ answer: Answer | null; factKey?: string }> {
+async function resolveWithLlm(q: Question, ctx: AnswerContext, remember?: (m: Mapping) => void): Promise<{ answer: Answer | null; factKey?: string }> {
   if (!ctx.llm || q.kind === "file") return { answer: null };
   const cat = factCatalogue(ctx.facts);
   if (cat.size === 0) return { answer: null };
@@ -729,6 +758,9 @@ async function resolveWithLlm(q: Question, ctx: AnswerContext): Promise<{ answer
     return { answer: null };
   }
   // Validate against allowlists. Anything the model made up is discarded.
+  if (out && typeof out === "object" && (out.factKey === null || (typeof out.factKey === "string" && cat.has(out.factKey)))) {
+    remember?.({ factKey: (out.factKey as string | null) ?? null, option: typeof out.option === "string" ? out.option : null });
+  }
   if (typeof out?.factKey !== "string" || !cat.has(out.factKey)) return { answer: null };
   const fact = cat.get(out.factKey)!;
   const answer = build(q, fact);
@@ -738,6 +770,123 @@ async function resolveWithLlm(q: Question, ctx: AnswerContext): Promise<{ answer
     return { answer: null };
   }
   return { answer, factKey: out.factKey };
+}
+
+// ---------------------------------------------------------------- batched mapper (one call per form page)
+type Mapping = { factKey: string | null; option: string | null };
+
+function mapCacheKey(q: Question, keys: string[]): string {
+  const opts = (q.options ?? []).map(norm).join("|");
+  return `form_map:${createHash("sha256").update(`${norm(q.label)}\n${q.kind}\n${opts}\n${(q.hints ?? []).map(hintWords).join(" ")}\n${keys.join(",")}`).digest("hex").slice(0, 40)}`;
+}
+
+/** Validate a (possibly cached) mapping against the fact catalogue: the value always comes from facts. */
+function answerFromMapping(q: Question, cat: Map<string, Fact>, m: Mapping | null): { answer: Answer | null; factKey?: string } {
+  if (!m || typeof m.factKey !== "string" || !cat.has(m.factKey)) return { answer: null };
+  const answer = build(q, cat.get(m.factKey)!);
+  if (!answer) return { answer: null };
+  if (answer.kind === "option" && typeof m.option === "string" && (q.options ?? []).includes(m.option) && m.option !== answer.option) return { answer: null };
+  return { answer, factKey: m.factKey };
+}
+
+const BATCH_MAP_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["r"],
+  properties: {
+    r: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["i", "factKey", "option"],
+        properties: { i: { type: "integer" }, factKey: { type: ["string", "null"] }, option: { type: ["string", "null"] } },
+      },
+    },
+  },
+};
+
+/**
+ * Maps several unmatched questions with ONE LLM call (cached per question text + fact keys).
+ * Same guarantees as the single mapper: the model only names fact keys, values come from facts.
+ */
+async function mapManyWithLlm(qs: Question[], ctx: AnswerContext): Promise<{ answer: Answer | null; factKey?: string }[]> {
+  const none = qs.map(() => ({ answer: null as Answer | null }));
+  if (!qs.length) return none;
+  const cat = factCatalogue(ctx.facts);
+  if (cat.size === 0) return none;
+  const keys = [...cat.keys()];
+  const out: { answer: Answer | null; factKey?: string }[] = [...none];
+  const todo: number[] = [];
+  qs.forEach((q, i) => {
+    const hit = ctx.mapCache?.get(mapCacheKey(q, keys)) as Mapping | null | undefined;
+    if (hit) out[i] = answerFromMapping(q, cat, hit);
+    else todo.push(i);
+  });
+  if (!todo.length || !ctx.llm) return out;
+  if (todo.length === 1) {
+    const i = todo[0];
+    const r = await resolveWithLlm(qs[i], ctx, (m) => ctx.mapCache?.put(mapCacheKey(qs[i], keys), m));
+    out[i] = r;
+    return out;
+  }
+  const body = todo.map((i, k) => `[${k}] ${qs[i].label}\nType: ${qs[i].kind}${(qs[i].options ?? []).length ? `\nOptions: ${(qs[i].options ?? []).slice(0, 30).join(" | ")}` : ""}`).join("\n\n");
+  const prompt = [
+    "Questions to map (numbered):",
+    untrusted("questions", body, 8000),
+    "Allowed fact keys:",
+    keys.join("\n"),
+    'Return JSON {"r": [{"i": <question number>, "factKey": <one allowed key or null>, "option": <one listed option or null>}]}, one item per question.',
+  ].join("\n\n");
+  let res: { r?: { i?: unknown; factKey?: unknown; option?: unknown }[] };
+  try {
+    res = await ctx.llm.json({ system: `${MAP_SYSTEM}\n\n${DATA_RULES}`, prompt, tier: "fast", stage: "form_map", timeoutMs: 90_000, schema: BATCH_MAP_SCHEMA });
+  } catch (e) {
+    log.warn("apply: llm question mapper failed", { err: String((e as Error)?.message ?? e).slice(0, 120) });
+    return out;
+  }
+  const got = new Map<number, Mapping>();
+  for (const x of Array.isArray(res?.r) ? res.r : []) {
+    if (typeof x?.i !== "number" || !Number.isInteger(x.i) || x.i < 0 || x.i >= todo.length || got.has(x.i)) continue;
+    got.set(x.i, { factKey: typeof x.factKey === "string" ? x.factKey : null, option: typeof x.option === "string" ? x.option : null });
+  }
+  todo.forEach((i, k) => {
+    const m = got.get(k) ?? { factKey: null, option: null };
+    // Negative answers are cached too: an unmappable question is not re-asked tomorrow.
+    if (m.factKey === null || cat.has(m.factKey)) ctx.mapCache?.put(mapCacheKey(qs[i], keys), m);
+    out[i] = answerFromMapping(qs[i], cat, m);
+  });
+  return out;
+}
+
+/**
+ * Resolve all questions of a form page: deterministic rules first, then ONE batched LLM mapping
+ * call for the REQUIRED leftovers only (optional unknown fields are simply left blank).
+ */
+export async function resolveQuestions(qs: Question[], ctxIn: AnswerContext): Promise<Resolved[]> {
+  const ctx: AnswerContext = { ...ctxIn, facts: stripTodos(ctxIn.facts) };
+  const out: Resolved[] = [];
+  const pending: number[] = [];
+  qs.forEach((q, i) => {
+    const r = resolveRules(q, ctx);
+    if (r.matched) {
+      out[i] = r.answer ? { answer: r.answer, source: r.factKey && r.factKey.startsWith("answers.") ? "answers" : "rule", factKey: r.factKey } : { answer: null, source: "none", factKey: r.factKey };
+    } else {
+      out[i] = { answer: null, source: "none" };
+      if (q.required && q.kind !== "file") pending.push(i);
+    }
+  });
+  if (pending.length) {
+    const mapped = await mapManyWithLlm(pending.map((i) => qs[i]), ctx);
+    pending.forEach((i, k) => { if (mapped[k].answer) out[i] = { answer: mapped[k].answer, source: "llm", factKey: mapped[k].factKey }; });
+  }
+  return out;
+}
+
+/** True when the question would be answered with the cover letter (so the letter is only written when needed). */
+export function wantsCoverLetter(q: Question): boolean {
+  if (q.kind !== "textarea" && q.kind !== "text") return false;
+  return candidateTexts(q).some((t) => COVER_RE.test(t) && !EEO_RE.test(t) && !/\b(first|last|full) name\b/.test(t));
 }
 
 // ---------------------------------------------------------------- public API

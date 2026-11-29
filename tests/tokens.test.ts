@@ -17,7 +17,7 @@ const BENEFITS = "\nBenefits\nUnlimited PTO, free snacks, gym. ".repeat(20) + "\
 const job = (i: number, o: Partial<JobPosting> = {}): JobPosting => ({
   source: "greenhouse", sourceId: `${i}-${Math.random()}`, title: "Senior Full-Stack Engineer", company: `Company ${i}`, location: "Remote - Worldwide", remote: true, relocation: null,
   description: `Responsibilities\n- Build TypeScript, React, Node.js and PostgreSQL services on AWS.\nRequirements\n- 5+ years. Work from anywhere in the world.${BENEFITS}`,
-  url: `https://x.example/${i}`, applyUrl: null, ats: null, atsCompany: null, salaryMin: null, salaryMax: null, salaryCurrency: null, tags: [], postedAt: null, ...o,
+  url: `https://job-boards.greenhouse.io/acme/jobs/${1000 + i}`, applyUrl: null, ats: "greenhouse", atsCompany: "acme", salaryMin: null, salaryMax: null, salaryCurrency: null, tags: [], postedAt: null, ...o,
 });
 
 class CountingLlm {
@@ -54,21 +54,23 @@ const run = async (llm: unknown) => {
 describe("token budget: rules first, LLM last, batched, cached", () => {
   it("only the top N new rule-passing jobs reach the LLM, 10 per call, with compact text", async () => {
     JOBS = [
-      ...Array.from({ length: 40 }, (_, i) => job(i)),
+      ...Array.from({ length: 50 }, (_, i) => job(i)),
       ...Array.from({ length: 30 }, (_, i) => job(100 + i, { location: "USA Only" })), // rule-ineligible: never sent
+      // not actionable (no ATS form, no company site): never worth LLM tokens
+      ...Array.from({ length: 5 }, (_, i) => job(200 + i, { ats: null, atsCompany: null, url: `https://board.example/${i}`, company: `NoSite ${i}` })),
     ];
     const llm = new CountingLlm();
     await run(llm);
     const scoring = llm.calls.filter((c) => c.stage === "scoring");
-    expect(scoring).toHaveLength(3); // N = 25 => 10 + 10 + 5
+    expect(scoring).toHaveLength(4); // N = 40 => 10 x 4
     expect(scoring.every((c) => c.tier === "fast")).toBe(true);
     for (const c of scoring) {
       expect(c.prompt).not.toMatch(/Unlimited PTO|Equal Opportunity/);
-      expect(c.prompt).not.toMatch(/USA Only/);
+      expect(c.prompt).not.toMatch(/USA Only|NoSite/);
       expect(c.prompt.length).toBeLessThan(10 * 1400 + 2500);
     }
     const n = (db.prepare("SELECT COUNT(*) n FROM jobs WHERE score_llm IS NOT NULL").get() as { n: number }).n;
-    expect(n).toBe(25);
+    expect(n).toBe(40);
   });
 
   it("never re-scores an unchanged posting (content-hash cache), even from another source", async () => {

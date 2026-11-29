@@ -13,6 +13,11 @@ export const SCAN_SCRIPT = String.raw`(function (rootSel) {
     if (!el || !el.getClientRects || !el.getClientRects().length) return false;
     var cs = getComputedStyle(el); return cs.visibility !== "hidden" && cs.display !== "none";
   };
+  // Required marker drawn by CSS (Ashby "_required_" title class, react-select "requiredInput" shim).
+  var reqCtx = function (el) {
+    var w = el.closest('[class*="field-entry"], .field-wrapper, fieldset');
+    return !!(w && w.querySelector('[class*="_required"], [class*="requiredInput"]'));
+  };
   var counter = window.__jhCounter || 0;
   var newId = function () { counter += 1; window.__jhCounter = counter; return "f" + counter; };
   var byIds = function (v) { return v.split(/\s+/).map(function (i) { return txt(document.getElementById(i)); }).join(" ").trim(); };
@@ -63,11 +68,14 @@ export const SCAN_SCRIPT = String.raw`(function (rootSel) {
     var type = (el.getAttribute("type") || (tag === "input" ? "text" : tag)).toLowerCase();
     if (["hidden", "submit", "button", "image", "reset", "password"].indexOf(type) >= 0) continue;
     if (el.disabled) continue;
+    // Hidden helper inputs (e.g. react-select "requiredInput" shims next to a combobox) are not fields.
+    if (type !== "file" && el.getAttribute("aria-hidden") === "true") continue;
     var role = el.getAttribute("role");
     if (type === "search" && role !== "combobox") { /* fallthrough as text */ }
     var f = { id: "", kind: "text", inputType: type, label: "", name: el.getAttribute("name") || "", elId: el.id || "",
       placeholder: el.getAttribute("placeholder") || "", required: false, options: [], accept: el.getAttribute("accept") || "",
-      maxLength: el.maxLength > 0 && el.maxLength < 100000 ? el.maxLength : 0, multiple: !!el.multiple };
+      maxLength: el.maxLength > 0 && el.maxLength < 100000 ? el.maxLength : 0, multiple: !!el.multiple, autofill: false,
+      controls: el.getAttribute("aria-controls") || "" };
     if (type === "radio" || type === "checkbox") {
       var okVis = vis(el) || vis(el.parentElement) || (el.labels && el.labels[0] && vis(el.labels[0]));
       if (!okVis) continue;
@@ -83,11 +91,11 @@ export const SCAN_SCRIPT = String.raw`(function (rootSel) {
       if (type === "radio") {
         f.kind = "radio";
         var raw = questionFor(same, opts.map(function (o) { return o.toLowerCase(); }));
-        f.label = clean(raw); f.required = same.some(function (m) { return m.required || m.getAttribute("aria-required") === "true"; }) || isReqText(raw);
+        f.label = clean(raw); f.required = same.some(function (m) { return m.required || m.getAttribute("aria-required") === "true"; }) || isReqText(raw) || reqCtx(el);
       } else if (same.length > 1) {
         f.kind = "checkboxgroup";
         var raw2 = questionFor(same, opts.map(function (o) { return o.toLowerCase(); }));
-        f.label = clean(raw2); f.required = same.some(function (m) { return m.required; }) || isReqText(raw2);
+        f.label = clean(raw2); f.required = same.some(function (m) { return m.required; }) || isReqText(raw2) || reqCtx(el);
       } else {
         f.kind = "checkbox";
         var raw3 = ownLabel(el) || opts[0] || questionFor([el], []);
@@ -98,8 +106,17 @@ export const SCAN_SCRIPT = String.raw`(function (rootSel) {
     if (type === "file") {
       if (!el.dataset.jhId) el.dataset.jhId = newId();
       f.id = el.dataset.jhId; f.kind = "file";
-      var rawf = ownLabel(el) || questionFor([el], []);
-      f.label = clean(rawf); f.required = el.required || isReqText(rawf);
+      var rawf = ownLabel(el);
+      // Generic button labels ("Attach", "Upload file") do not say WHAT goes there: use the group label.
+      if (!rawf || /^(attach|upload|upload file|choose file|browse|select file|add file|drop files? here)$/i.test(clean(rawf))) {
+        var grp = el.closest('[role="group"]');
+        var gl = grp ? (grp.getAttribute("aria-labelledby") ? byIds(grp.getAttribute("aria-labelledby")) : (grp.getAttribute("aria-label") || "")) : "";
+        rawf = gl || questionFor([el], []) || rawf;
+        if (grp && grp.getAttribute("aria-required") === "true") f.required = true;
+      }
+      f.label = clean(rawf); f.required = f.required || el.required || isReqText(rawf);
+      // Resume "autofill" drop zones parse the CV and overwrite fields: never the real upload field.
+      f.autofill = !!el.closest('[class*="autofill" i]') || /autofill|auto-fill/i.test(rawf);
       fields.push(f); continue;
     }
     if (!vis(el)) continue;
@@ -107,7 +124,7 @@ export const SCAN_SCRIPT = String.raw`(function (rootSel) {
     f.id = el.dataset.jhId;
     var rawl = ownLabel(el) || questionFor([el], []);
     f.label = clean(rawl);
-    f.required = el.required || el.getAttribute("aria-required") === "true" || isReqText(rawl);
+    f.required = el.required || el.getAttribute("aria-required") === "true" || isReqText(rawl) || reqCtx(el);
     if (tag === "textarea") f.kind = "textarea";
     else if (tag === "select") {
       f.kind = "select";
@@ -136,7 +153,7 @@ export const SCAN_SCRIPT = String.raw`(function (rootSel) {
     g.btns.forEach(function (m, idx) { m.dataset.jhId = gid; m.dataset.jhOpt = String(idx); });
     var opts = g.btns.map(txt);
     var raw = questionFor(g.btns, opts.map(function (o) { return o.toLowerCase(); }));
-    fields.push({ id: gid, kind: "buttons", inputType: "button", label: clean(raw), name: "", elId: "", placeholder: "", required: isReqText(raw), options: opts, accept: "", maxLength: 0, multiple: false });
+    fields.push({ id: gid, kind: "buttons", inputType: "button", label: clean(raw), name: "", elId: "", placeholder: "", required: isReqText(raw) || reqCtx(g.btns[0]), options: opts, accept: "", maxLength: 0, multiple: false, autofill: false, controls: "" });
   });
   return fields;
 })`;
@@ -185,4 +202,32 @@ export const STATE_SCRIPT = String.raw`(function (rootSel) {
     if (t && vis(e) && invalid.length < 8) invalid.push(t.slice(0, 120));
   });
   return { text: text.slice(0, 20000), hasForm: !!form && vis(form), invalid: invalid };
+})`;
+
+/** visibleOptions(listboxId) -> string[]: option texts of the open dropdown (only rendered, visible ones). */
+export const OPTIONS_SCRIPT = String.raw`(function (listboxId) {
+  var vis = function (el) { if (!el || !el.getClientRects || !el.getClientRects().length) return false; var cs = getComputedStyle(el); return cs.visibility !== "hidden" && cs.display !== "none"; };
+  var scope = listboxId ? document.getElementById(listboxId) : null;
+  var nodes = scope ? scope.querySelectorAll('[role="option"]') : document.querySelectorAll('[role="listbox"] [role="option"], [class*="select__option"], [role="option"]');
+  var out = [];
+  for (var i = 0; i < nodes.length; i++) { if (!vis(nodes[i])) continue; var t = (nodes[i].textContent || "").replace(/\s+/g, " ").trim(); if (t && out.indexOf(t) < 0) out.push(t); }
+  return out;
+})`;
+
+/** pickRoot(selectors[]) -> { n, sel }: the visible candidate holding the most form controls (tagged data-jh-root). */
+export const ROOT_SCRIPT = String.raw`(function (sels) {
+  var best = null, bestN = 0, bestSel = -1;
+  document.querySelectorAll("[data-jh-root]").forEach(function (e) { e.removeAttribute("data-jh-root"); });
+  for (var s = 0; s < sels.length; s++) {
+    var els; try { els = document.querySelectorAll(sels[s]); } catch (e) { continue; }
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!el.getClientRects().length) continue;
+      var n = el.querySelectorAll('input:not([type="hidden"]), textarea, select').length;
+      if (n > bestN) { best = el; bestN = n; bestSel = s; }
+    }
+  }
+  if (!best) return { n: 0, sel: -1 };
+  best.setAttribute("data-jh-root", "1");
+  return { n: bestN, sel: bestSel };
 })`;

@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Senior Engineer @ Acme (fixture, Greenhouse job-boards 2026 markup)</title>
+<!-- Modelled on job-boards.greenhouse.io (Remix + react-select): label-less "Attach" file input inside a labelled
+     role=group, react-select comboboxes with an aria-hidden "requiredInput" shim, a hidden intl-tel country list
+     made of role=option items, and JS submission (form method=get, no action to /submit). -->
+<style>
+body{font-family:sans-serif;max-width:760px;margin:2rem auto}.field-wrapper{margin:1rem 0}label,.label{display:block;font-weight:600}
+.visually-hidden{border:0;clip:rect(0 0 0 0);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;width:1px;white-space:nowrap}
+.select__control{border:1px solid #999;padding:4px;display:flex}.select__input{border:0;outline:0;width:100%}
+.select__menu{border:1px solid #666;background:#fff}.select__option{padding:4px;cursor:pointer}.select__option:hover{background:#eef}
+.requiredInput{opacity:0;width:100%;height:0;position:absolute;bottom:0;left:0}
+.iti__country-list{display:none}
+</style></head>
+<body>
+<h1>Senior Engineer</h1>
+<form method="get" action="/greenhouse/jobboards.html" id="application-form" class="application--form">
+  <div class="field-wrapper"><label id="first_name-label" for="first_name" class="label">First Name<span aria-hidden="true">*</span></label>
+    <input id="first_name" class="input" aria-label="First Name" aria-required="true" type="text" maxlength="255" autocomplete="given-name" value=""></div>
+  <div class="field-wrapper"><label id="last_name-label" for="last_name" class="label">Last Name<span aria-hidden="true">*</span></label>
+    <input id="last_name" class="input" aria-label="Last Name" aria-required="true" type="text" maxlength="255" value=""></div>
+  <div class="field-wrapper"><label id="email-label" for="email" class="label">Email<span aria-hidden="true">*</span></label>
+    <input id="email" class="input" aria-label="Email" aria-required="true" type="text" maxlength="255" value=""></div>
+  <div class="field-wrapper">
+    <ul class="iti__country-list" role="listbox"><li role="option" class="iti__country">Norway</li><li role="option" class="iti__country">Yemen</li><li role="option" class="iti__country">Nothing Islands</li></ul>
+    <label for="phone" class="label">Phone</label><input id="phone" aria-label="Phone" aria-required="false" type="tel" maxlength="255" value=""></div>
+  <div class="field-wrapper"><div role="group" aria-labelledby="upload-label-resume" aria-required="true" class="file-upload">
+    <div id="upload-label-resume" class="label upload-label">Resume/CV<span aria-hidden="true">*</span></div>
+    <div><button type="button" class="btn">Attach</button><label class="visually-hidden" for="resume">Attach</label>
+      <input id="resume" class="visually-hidden" type="file" accept=".pdf,.doc,.docx,.txt,.rtf"></div>
+    <button type="button" class="btn">Dropbox</button><button type="button" class="btn">Enter manually</button></div></div>
+
+  <div class="field-wrapper" data-select="question_2001"><label id="question_2001-label" for="question_2001" class="label select__label">Do you require visa sponsorship? <span aria-hidden="true">*</span></label>
+    <div class="select-shell" style="position:relative"><div class="select__control"><div class="select__single-value"></div>
+      <input class="select__input" id="question_2001" type="text" role="combobox" aria-haspopup="true" aria-expanded="false" aria-required="true" aria-labelledby="question_2001-label" value="" autocomplete="off"></div>
+      <input required tabindex="-1" aria-hidden="true" class="requiredInput" value=""></div></div>
+  <div class="field-wrapper" data-select="question_2002"><label id="question_2002-label" for="question_2002" class="label select__label">Are you open to relocation for this role? <span aria-hidden="true">*</span></label>
+    <div class="select-shell" style="position:relative"><div class="select__control"><div class="select__single-value"></div>
+      <input class="select__input" id="question_2002" type="text" role="combobox" aria-haspopup="true" aria-expanded="false" aria-required="true" aria-labelledby="question_2002-label" value="" autocomplete="off"></div>
+      <input required tabindex="-1" aria-hidden="true" class="requiredInput" value=""></div></div>
+  <div class="field-wrapper"><label id="question_2003-label" for="question_2003" class="label">Why Acme? <span aria-hidden="true">*</span></label>
+    <textarea id="question_2003" aria-required="true" aria-labelledby="question_2003-label"></textarea></div>
+  <div class="field-wrapper"><label for="question_2004" class="label">Website</label><input id="question_2004" type="text" value=""></div>
+  <button type="submit" class="btn btn--rounded">Submit application</button>
+</form>
+<script>
+// Resume parsing: shortly after a CV is attached the identity inputs are REPLACED (React re-mount), prefilled.
+document.getElementById("resume").addEventListener("change", function () {
+  setTimeout(function () {
+    ["first_name", "last_name", "email"].forEach(function (id) {
+      var old = document.getElementById(id), n = old.cloneNode(false);
+      n.removeAttribute("data-jh-id"); n.value = "Parsed"; old.replaceWith(n);
+    });
+  }, 300);
+});
+var OPTIONS = { question_2001: ["Yes", "No"], question_2002: ["Yes", "No"] };
+var values = {};
+document.querySelectorAll("[data-select]").forEach(function (w) {
+  var id = w.getAttribute("data-select"), input = document.getElementById(id), shell = w.querySelector(".select-shell");
+  var single = w.querySelector(".select__single-value"), shim = w.querySelector(".requiredInput");
+  function close() { var m = shell.querySelector(".select__menu"); if (m) m.remove(); input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-controls"); }
+  function open() {
+    close();
+    var menu = document.createElement("div"); menu.className = "select__menu";
+    var list = document.createElement("div"); list.className = "select__menu-list"; list.setAttribute("role", "listbox"); list.id = "react-select-" + id + "-listbox";
+    var q = (input.value || "").toLowerCase();
+    OPTIONS[id].filter(function (o) { return !q || o.toLowerCase().indexOf(q) >= 0; }).forEach(function (o, i) {
+      var d = document.createElement("div"); d.className = "select__option"; d.setAttribute("role", "option"); d.id = "react-select-" + id + "-option-" + i; d.textContent = o;
+      d.addEventListener("mousedown", function (e) { e.preventDefault(); values[id] = o; single.textContent = o; shim.value = o; input.value = ""; close(); });
+      list.appendChild(d);
+    });
+    menu.appendChild(list); shell.appendChild(menu);
+    input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", list.id);
+  }
+  input.addEventListener("mousedown", open);
+  input.addEventListener("input", open);
+  input.addEventListener("keydown", function (e) { if (e.key === "Escape") close(); });
+  input.addEventListener("blur", function () { setTimeout(close, 50); });
+});
+document.getElementById("application-form").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var fd = new FormData();
+  var map = { first_name: "first_name", last_name: "last_name", email: "email", phone: "phone" };
+  for (var k in map) fd.append("job_application[" + map[k] + "]", document.getElementById(k).value);
+  fd.append("job_application[answers][question_2003]", document.getElementById("question_2003").value);
+  fd.append("job_application[answers][question_2004]", document.getElementById("question_2004").value);
+  for (var id in values) fd.append("job_application[answers][" + id + "]", values[id]);
+  var f = document.getElementById("resume").files[0];
+  if (f) fd.append("job_application[resume]", f, f.name);
+  var missing = !values.question_2001 || !values.question_2002 || !f || !document.getElementById("first_name").value;
+  if (missing) { var p = document.createElement("p"); p.setAttribute("role", "alert"); p.textContent = "Please complete required fields"; this.appendChild(p); return; }
+  fetch("/submit/greenhouse", { method: "POST", body: fd, redirect: "manual" }).then(function () { location.href = "/greenhouse/confirmation.html"; });
+});
+</script>
+</body></html>

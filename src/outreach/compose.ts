@@ -180,6 +180,30 @@ export async function composeOutreach(llm: LlmClient, input: ComposeInput): Prom
   return { subject: humanize(stripForbiddenClaims(cleanSubject(base.subject), input.facts)), body: assemble(humanize(stripForbiddenClaims(base.body, input.facts)), input.facts), usedFallback: !g };
 }
 
+const SYSTEM_APP_FOLLOWUP = `You write a very short, polite note from a candidate to a company's recruiter or hiring mailbox.
+The candidate already applied for the role through the company's careers site and has not heard back.
+Rules: plain text, max ${MAX_FOLLOWUP_WORDS - 15} words, say they applied through the careers site, restate interest once, mention the CV is attached, no pressure, no new claims, no links, no emails, no signature, no opt-out line (added automatically).
+${STYLE_RULES}
+${DATA_RULES}
+Return JSON {subject, body}.`;
+
+export interface AppFollowUpInput extends ComposeInput { appliedAt: string }
+
+/** Follow-up about an ATS application already submitted (sent to a stored hiring contact). */
+export async function composeApplicationFollowUp(llm: LlmClient, input: AppFollowUpInput): Promise<Letter> {
+  const role = input.job?.title.replace(/[\r\n]+/g, " ").slice(0, 150);
+  const prompt = [
+    `Candidate (trusted facts):\n${candidateBlock(input)}`,
+    `Company: ${input.company.replace(/[\r\n]+/g, " ").slice(0, 100)}`,
+    role ? `Role applied for: ${role}` : "Role: (not specified)",
+    `Applied on: ${input.appliedAt.slice(0, 10)}`,
+  ].join("\n\n");
+  const g = await generate(llm, SYSTEM_APP_FOLLOWUP + factsRules(input.facts), prompt, input, MAX_FOLLOWUP_WORDS);
+  const fallbackBody = `Hello ${input.company} team,\n\nI applied${role ? ` for the ${role} role` : ""} through your careers site on ${input.appliedAt.slice(0, 10)} and wanted to say I'm still very interested. My CV is attached in case it helps.`;
+  const subject = role ? `Application for ${role}` : `My application to ${input.company}`;
+  return { subject: humanize(cleanSubject(subject)), body: assemble(humanize(stripForbiddenClaims(g?.body ?? fallbackBody, input.facts)), input.facts), usedFallback: !g };
+}
+
 export interface FollowUpInput extends ComposeInput {
   original: { subject: string; body: string };
 }

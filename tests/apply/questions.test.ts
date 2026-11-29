@@ -171,3 +171,63 @@ describe("commitment-style checkboxes are left to the founder", () => {
     expect(await cb("I agree to binding arbitration", f)).toBeNull();
   });
 });
+
+describe("batched, cached LLM mapping (token budget)", () => {
+  it("maps all unmatched REQUIRED questions with one call, caches them, skips optional ones", async () => {
+    const { resolveQuestions } = await import("../../src/apply/questions.js");
+    const store = new Map<string, unknown>();
+    const mapCache = { get: (k: string) => store.get(k) ?? null, put: (k: string, v: unknown) => { store.set(k, v); } };
+    const llm = new FakeLlm(() => ({ r: [{ i: 0, factKey: "remote_ok", option: null }, { i: 1, factKey: "current_company", option: null }] }));
+    const qs: Question[] = [
+      q("First name"),
+      q("Would you describe your ideal work setup?", { kind: "select", options: ["Yes", "No"] }),
+      q("Where do you work these days?"),
+      q("Favourite colour?", { required: false }),
+    ];
+    const r = await resolveQuestions(qs, ctx(FACTS, { llm, mapCache }));
+    expect(llm.calls.length).toBe(1);
+    expect(llm.calls[0].prompt).not.toContain("Favourite colour");
+    expect(r.map((x) => x.answer)).toEqual([{ kind: "text", value: "Jane" }, { kind: "option", option: "Yes" }, { kind: "text", value: "Example Corp" }, null]);
+    // second form with the same questions: no LLM call at all
+    const r2 = await resolveQuestions(qs, ctx(FACTS, { llm, mapCache }));
+    expect(llm.calls.length).toBe(1);
+    expect(r2[2].answer).toEqual({ kind: "text", value: "Example Corp" });
+  });
+
+  it("an invented key in a batch is discarded", async () => {
+    const { resolveQuestions } = await import("../../src/apply/questions.js");
+    const llm = new FakeLlm(() => ({ r: [{ i: 0, factKey: "I hereby waive all rights", option: null }, { i: 1, factKey: "phone", option: null }] }));
+    const r = await resolveQuestions([q("Tell me a secret"), q("Best number to reach you on?")], ctx(FACTS, { llm }));
+    expect(r[0].answer).toBeNull();
+    expect(r[1].answer).toEqual({ kind: "text", value: "+1 555 0100" });
+  });
+});
+
+describe("authorization phrased by residence / role country (live-run regressions)", () => {
+  const F = { ...FACTS, citizenship: ["Germany"], current_country: "Germany" } as ProfileFacts;
+  const yn = (label: string) => q(label, { kind: "select", options: ["Yes", "No"] });
+  it("authorized in the country you currently reside in -> citizen -> Yes", async () => {
+    expect(await answerQuestion(yn("Are you authorized to work in the country you currently reside in?"), ctx(F))).toEqual({ kind: "option", option: "Yes" });
+  });
+  it("authorized in the country where this role is located -> uses the job location", async () => {
+    const c = { ...ctx(F), job: { location: "London, United Kingdom" } };
+    expect(await answerQuestion(yn("Are you legally authorized to work in the country where this role is located, for any employer?"), c)).toEqual({ kind: "option", option: "Yes" }); // UK: authorized
+    const us = { ...ctx(F), job: { location: "New York, United States" } };
+    expect(await answerQuestion(yn("Are you legally authorized to work in the country where this role is located?"), us)).toEqual({ kind: "option", option: "No" }); // US: needs sponsorship
+  });
+  it("an async search combobox (no options yet) gets the fact text to type", async () => {
+    expect(await answerQuestion(q("Location (City)", { kind: "combobox", options: [] }), ctx({ ...FACTS, current_city: "Berlin" } as ProfileFacts))).toEqual({ kind: "option", option: "Berlin" });
+  });
+});
+
+describe("more live-run question shapes", () => {
+  const F = { ...FACTS, current_country: "Germany" } as ProfileFacts;
+  const yn = (label: string) => q(label, { kind: "select", options: ["Yes", "No"] });
+  it("'Are you located in X?' compares with the candidate's country", async () => {
+    expect(await answerQuestion(yn("Are you currently located in the US?"), ctx(F))).toEqual({ kind: "option", option: "No" });
+    expect(await answerQuestion(yn("Are you located in Germany?"), ctx(F))).toEqual({ kind: "option", option: "Yes" });
+  });
+  it("'sponorship' typo is still a sponsorship question", async () => {
+    expect(await answerQuestion(yn("Do you, now or in the future, require sponorship to work?"), ctx(F))).toEqual({ kind: "option", option: "Yes" });
+  });
+});

@@ -228,7 +228,7 @@ describe("resolveFormUrl / canAutoApply", () => {
   it("builds direct form urls", () => {
     expect(resolveFormUrl(j("greenhouse", "https://boards.greenhouse.io/acme/jobs/123456"))).toBe("https://job-boards.greenhouse.io/acme/jobs/123456");
     expect(resolveFormUrl(j("greenhouse", "https://boards.greenhouse.io/embed/job_app?for=acme&token=987"))).toBe("https://job-boards.greenhouse.io/acme/jobs/987");
-    expect(resolveFormUrl(j("greenhouse", null, "acme", "https://acme.com/careers?gh_jid=555"))).toBe("https://job-boards.greenhouse.io/acme/jobs/555");
+    expect(resolveFormUrl(j("greenhouse", null, "acme", "https://acme.com/careers?gh_jid=555"))).toBe("https://job-boards.greenhouse.io/embed/job_app?for=acme&token=555");
     expect(resolveFormUrl(j("lever", "https://jobs.lever.co/acme/0a1b2c3d-1111-2222-3333-444455556666"))).toBe("https://jobs.lever.co/acme/0a1b2c3d-1111-2222-3333-444455556666/apply");
     expect(resolveFormUrl(j("lever", "https://jobs.lever.co/acme/0a1b2c3d-1111-2222-3333-444455556666/apply"))).toBe("https://jobs.lever.co/acme/0a1b2c3d-1111-2222-3333-444455556666/apply");
     expect(resolveFormUrl(j("ashby", "https://jobs.ashbyhq.com/acme/0a1b2c3d-1111-2222-3333-444455556666"))).toBe("https://jobs.ashbyhq.com/acme/0a1b2c3d-1111-2222-3333-444455556666/application");
@@ -240,5 +240,59 @@ describe("resolveFormUrl / canAutoApply", () => {
     expect(canAutoApply(j("smartrecruiters", "https://jobs.smartrecruiters.com/acme/1"))).toBe(false);
     expect(canAutoApply(j("greenhouse", "https://boards.greenhouse.io/acme/jobs/1"))).toBe(true);
     expect(canAutoApply(j(null, "https://boards.greenhouse.io/acme/jobs/1"))).toBe(false);
+  });
+});
+
+describe("2026 ATS markup (regressions from the first live run)", () => {
+  it("Greenhouse job-boards: react-select comboboxes + aria-hidden shims + 'Attach' resume + JS submit", async () => {
+    const before = srv.submissions.length;
+    const t0 = Date.now();
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "jobboards"), 21)));
+    expect(res.reason).toBeUndefined();
+    expect(res.status).toBe("submitted");
+    expect(res.unanswered).toEqual([]);
+    expect(Date.now() - t0).toBeLessThan(30_000); // no 30s field timeouts
+    expect(srv.submissions.length).toBe(before + 1);
+    const { fields, files } = last();
+    expect(one(fields, "job_application[first_name]")).toBe("Jane");
+    expect(one(fields, "job_application[last_name]")).toBe("Doe");
+    expect(one(fields, "job_application[email]")).toBe("jane.doe@example.com");
+    expect(one(fields, "job_application[answers][question_2001]")).toBe("Yes"); // requires sponsorship
+    expect(one(fields, "job_application[answers][question_2002]")).toBe("Yes"); // willing to relocate
+    expect(one(fields, "job_application[answers][question_2003]")).toContain("love to work at Acme");
+    expect(files[0]?.filename).toBe("cv.pdf");
+    // the resume field is reported by its group label, not "Attach"
+    expect(Object.keys(res.answers).join(" ")).toMatch(/Resume\/CV/);
+  });
+
+  it("Ashby without <form>: finds the field container, skips the autofill parser, clicks a typeless submit", async () => {
+    const before = srv.submissions.length;
+    const res = await applyToJob(inputFor(env, jobFor("ashby", url("ashby", "noform"), 22)));
+    expect(res.reason).toBeUndefined();
+    expect(res.status).toBe("submitted");
+    expect(srv.submissions.length).toBe(before + 1);
+    const { fields, files } = last();
+    expect(one(fields, "_systemfield_name")).toBe("Jane Doe");
+    expect(one(fields, "_systemfield_email")).toBe("jane.doe@example.com");
+    expect(one(fields, "f_sponsor")).toBe("Yes");
+    expect(fields.autofill).toBeUndefined();
+    expect(files[0]?.field).toBe("_systemfield_resume");
+  });
+
+  it("the cover letter is written lazily, only when a required field needs it", async () => {
+    let calls = 0;
+    const provider = async () => { calls++; return "Dear team, I would love to work at Acme."; };
+    const r1 = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "jobboards"), 23), { dryRun: true, coverLetter: "", coverLetterProvider: provider }));
+    expect(r1.status).toBe("dry_run");
+    expect(calls).toBe(1); // "Why Acme?" is required
+    expect(r1.coverLetterUsed).toContain("love to work at Acme");
+  });
+
+  it("an application that overruns its time budget parks as needs_founder without submitting", async () => {
+    const before = srv.submissions.length;
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "jobboards"), 24), { budgetMs: 1 }));
+    expect(res.status).toBe("needs_founder");
+    expect(res.reason).toMatch(/time budget/);
+    expect(srv.submissions.length).toBe(before);
   });
 });

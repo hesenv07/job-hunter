@@ -75,13 +75,13 @@ describe("runOutreach: sending", () => {
 
   it("warm-up: day 0 cap 5", async () => {
     const h = harness({ candidates: Array.from({ length: 8 }, (_, i) => cand(i)) });
-    const r = await runOutreach(db, llm(), settings(), h.ctx);
+    const r = await runOutreach(db, llm(), settings({ caps: { ...DEFAULT_SETTINGS.caps, warmupStart: 5, warmupStep: 2, emailsPerDay: 12 } }), h.ctx);
     expect(r.sent).toBe(5);
     expect(r.skipped.daily_cap).toBe(3);
   });
 
   it("warm-up caps grow 5, 7, 9, 11, 12, 12", () => {
-    const s = settings();
+    const s = settings({ caps: { ...DEFAULT_SETTINGS.caps, warmupStart: 5, warmupStep: 2, emailsPerDay: 12 } });
     const caps: number[] = [];
     for (let d = 0; d <= 5; d++) {
       kvSet(db, "first_email_sent_at", new Date(Date.now() - d * 86_400_000 - 60_000).toISOString());
@@ -93,7 +93,7 @@ describe("runOutreach: sending", () => {
   it("warm-up: day 1 cap 7 in a real run", async () => {
     kvSet(db, "first_email_sent_at", new Date(Date.now() - 86_400_000 - 60_000).toISOString());
     const h = harness({ candidates: Array.from({ length: 10 }, (_, i) => cand(i)) });
-    const r = await runOutreach(db, llm(), settings(), h.ctx);
+    const r = await runOutreach(db, llm(), settings({ caps: { ...DEFAULT_SETTINGS.caps, warmupStart: 5, warmupStep: 2, emailsPerDay: 12 } }), h.ctx);
     expect(r.sent).toBe(7);
   });
 

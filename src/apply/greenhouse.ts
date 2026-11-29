@@ -8,6 +8,8 @@ export const greenhouseSpec: AdapterSpec = {
   submitSelector: "#submit_app, button[type=submit], input[type=submit]",
   confirmationSelector: "#application_confirmation, .flash-success, [class*=confirmation]",
   confirmationUrl: /confirmation|thanks|thank-you/i,
+  // job-boards.greenhouse.io parses the CV and re-renders the identity inputs: let that finish before filling.
+  settleAfterUploadMs: 2000,
 };
 
 export function applyToGreenhouse(input: ApplyInput, formUrl: string): Promise<ApplyResult> {

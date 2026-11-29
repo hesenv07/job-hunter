@@ -206,4 +206,19 @@ export const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  /* 3: recruiter / HR contacts per company (public sources + replies only) */ `
+  CREATE TABLE contacts (
+    id INTEGER PRIMARY KEY,
+    company TEXT NOT NULL,
+    company_norm TEXT NOT NULL,
+    email TEXT NOT NULL,
+    kind TEXT NOT NULL,                           -- role (jobs@, careers@) | person (named recruiter)
+    source TEXT NOT NULL,                         -- job_text | ats_page | careers_page | reply
+    source_url TEXT,
+    found_at TEXT NOT NULL,
+    last_followup_at TEXT,
+    UNIQUE(company_norm, email)
+  );
+  CREATE INDEX contacts_company ON contacts(company_norm);
+  `,
 ];

@@ -142,6 +142,27 @@ export function siteMatchesCompany(site: string, company: string): boolean {
   return label.length >= 3 && label === compact;
 }
 
+/**
+ * The company's own site, when the posting itself names it: a URL or an e-mail domain in the job text whose
+ * brand label equals the company name (e.g. "Tebra ... contacts you only from @tebra.com"). Nothing is
+ * guessed: a domain that does not appear in the text is never returned. Job boards / ATS hosts are ignored.
+ */
+export function siteFromJobText(company: string, text: string | null | undefined): string | null {
+  if (!text || !normCompany(company)) return null;
+  const hosts = new Set<string>();
+  for (const m of text.matchAll(/https?:\/\/([a-z0-9.-]+\.[a-z]{2,})/gi)) hosts.add(m[1].toLowerCase());
+  for (const m of text.matchAll(/@\s?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})\b/gi)) hosts.add(m[1].toLowerCase());
+  for (const m of text.matchAll(/\bwww\.([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,})\b/gi)) hosts.add(m[1].toLowerCase());
+  for (const h of hosts) {
+    const site = siteHost(h);
+    if (!site) continue;
+    const reg = registrable(site);
+    if (SHARED_HOSTS.has(reg) || FREE_MAIL.has(reg)) continue;
+    if (siteMatchesCompany(reg, company)) return `https://${reg}`;
+  }
+  return null;
+}
+
 export function isRoleAddress(email: string): boolean {
   const [local, domain] = email.toLowerCase().split("@");
   return !!local && !!domain && ROLE_LOCAL_PARTS.has(local);

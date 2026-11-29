@@ -53,11 +53,16 @@ describe("caps & dedupe", () => {
     expect(canApplyMore(db, s)).toBe(true);
   });
   it("email warm-up: 5 first day, +2/day, max 12", () => {
-    expect(emailCapForDay(DEFAULT_SETTINGS, null)).toBe(5);
-    expect(emailCapForDay(DEFAULT_SETTINGS, 1)).toBe(7);
-    expect(emailCapForDay(DEFAULT_SETTINGS, 10)).toBe(12);
+    const W = { ...DEFAULT_SETTINGS, caps: { ...DEFAULT_SETTINGS.caps, warmupStart: 5, warmupStep: 2, emailsPerDay: 12 } };
+    expect(emailCapForDay(W, null)).toBe(5);
+    expect(emailCapForDay(W, 1)).toBe(7);
+    expect(emailCapForDay(W, 10)).toBe(12);
     kvSet(db, "first_email_sent_at", new Date(Date.now() - 2 * 86400000).toISOString());
-    expect(emailCapToday(db, DEFAULT_SETTINGS)).toBe(9);
+    expect(emailCapToday(db, W)).toBe(9);
+    // defaults (founder, high volume): 8 first day, +3/day, max 20; ATS applications have no warm-up
+    expect(emailCapForDay(DEFAULT_SETTINGS, null)).toBe(8);
+    expect(emailCapForDay(DEFAULT_SETTINGS, 10)).toBe(20);
+    expect(DEFAULT_SETTINGS.caps.applicationsPerDay).toBe(80);
   });
   it("blacklist by company, keyword, country", () => {
     const s = { ...DEFAULT_SETTINGS, blacklist: { companies: ["Evil Corp"], keywords: ["crypto"], countries: ["Narnia"] } };
@@ -88,7 +93,7 @@ describe("kill switch & settings", () => {
   });
   it("validates settings", () => {
     expect(() => saveSettings({ scoreThreshold: 500 } as never)).toThrow();
-    expect(loadSettings().scoreThreshold).toBe(70);
+    expect(loadSettings().scoreThreshold).toBe(55);
     expect(loadSettings().dryRun).toBe(true);
   });
 });
