@@ -19,7 +19,7 @@ import { analyzeCv } from "../cv/analyze.js";
 import { writeCoverLetter } from "../cv/letter.js";
 import { ruleScore, llmScoreBatch, combine, type LlmScore } from "../match/score.js";
 import { jobContentHash, profileSummary, sha } from "../match/compact.js";
-import { cacheGet, cachePut, localDay } from "../llm/usage.js";
+import { cacheGet, cachePut, localDay, tokensToday } from "../llm/usage.js";
 import { kvSet } from "../db/index.js";
 import { siteFromJobText } from "../outreach/discover.js";
 import { BudgetExceededError } from "../llm/types.js";
@@ -55,6 +55,8 @@ export interface RunStats {
   perSource: Record<string, { count: number; ms: number; error?: string }>;
   /** Applications that could not be done automatically (reason in audit / applications.needs_reason). */
   skipped?: number;
+  /** Apply phase stopped early because the LLM was unavailable; remaining jobs stay queued. */
+  deferred?: boolean;
   /** Submit clicked, confirmation not detected (counts as applied for dedupe; never retried). */
   unconfirmed?: number;
   cvScore?: number; llmScored?: number; llmCacheHits?: number; topMatches: { id: number; title: string; company: string; score: number; source: string; location: string; url: string }[];
@@ -368,14 +370,36 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
   // Companies touched in THIS run: a dry run mimics the company cooldown a live submit would start, and a
   // company whose form parked as needs_founder is not retried with its other roles today (same questions).
   const touched = new Set<string>();
+  // LLM availability: answering forms needs the LLM (mapping, essays). When the daily budget is spent or the
+  // LLM errors, the apply phase STOPS and jobs stay 'scored' for the next run: never skipped for that reason.
+  const health = { failed: false, reason: "" };
+  const trackedLlm: LlmClient | null = llm ? {
+    name: llm.name,
+    json: async <T>(req: Parameters<LlmClient["json"]>[0]): Promise<T> => {
+      try { return await llm.json<T>(req); } catch (e) { health.failed = true; health.reason = String((e as Error)?.message ?? e).slice(0, 160); throw e; }
+    },
+  } : null;
+  const budgetOut = () => s.llmDailyTokenBudget > 0 && tokensToday(db) >= s.llmDailyTokenBudget;
   for (const r of candidates) {
     if (isHalted().halted) throw new KilledError();
     const job = jobForApply(r);
     if (!canAutoApply(job)) continue;
+    if (llm && budgetOut()) {
+      log.warn("apply phase stopped: LLM token budget for today is spent; remaining jobs stay queued for the next run");
+      audit(db, "apply.deferred", { runId, detail: { reason: "llm_budget_spent" } });
+      stats.deferred = true;
+      break;
+    }
+    health.failed = false; health.reason = "";
     if (!dryRun && !canApplyMore(db, s)) break;
     if (dryRun && planned >= s.caps.applicationsPerDay) break;
     const blocked = companyContactBlocked(db, r.company, r.title, s.caps.sameCompanyCooldownDays);
-    if (blocked) { db.prepare("UPDATE jobs SET status = 'skipped' WHERE id = ?").run(r.id); audit(db, "apply.skip", { runId, target: `${r.company} — ${r.title}`, detail: { reason: blocked } }); continue; }
+    if (blocked) {
+      // Same role already applied: done for good. Company cooldown: the job stays queued (other role, later).
+      if (blocked === "already_applied_same_role") db.prepare("UPDATE jobs SET status = 'skipped' WHERE id = ?").run(r.id);
+      audit(db, "apply.skip", { runId, target: `${r.company} — ${r.title}`, detail: { reason: blocked } });
+      continue;
+    }
     if (touched.has(r.company_norm)) { audit(db, "apply.skip", { runId, target: `${r.company} — ${r.title}`, detail: { reason: "company_already_in_run" } }); continue; }
     planned++;
     // One letter per company + role + CV version + rules (reused across reposts/sources). Written LAZILY:
@@ -393,10 +417,10 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     let res;
     try {
       const openAnswerer = (items: OpenItem[]) => answerOpenItems(items, {
-        llm, profile, facts, cvText: cv.text, company: r.company, job: { title: r.title, description: r.description, location: r.location },
+        llm: trackedLlm, profile, facts, cvText: cv.text, company: r.company, job: { title: r.title, description: r.description, location: r.location },
         cache: mapCache, cacheScope: `${r.company_norm}|${cv.versionId}|${sha(JSON.stringify([facts.writing_rules ?? [], facts.forbidden_claims ?? []]))}`,
       });
-      res = await applyToJob({ job, facts, cvPath: cv.cv.path, coverLetter: cachedLetter, coverLetterProvider, mapCache, openAnswerer, dryRun, screenshotDir: paths.screenshots, browserChannel: s.browserChannel, llm: llm ?? undefined });
+      res = await applyToJob({ job, facts, cvPath: cv.cv.path, coverLetter: cachedLetter, coverLetterProvider, mapCache, openAnswerer, dryRun, screenshotDir: paths.screenshots, browserChannel: s.browserChannel, llm: trackedLlm ?? undefined });
     } catch (e) {
       if (e instanceof KilledError) throw e;
       res = { status: "failed" as const, reason: (e as Error).message.slice(0, 300), screenshots: [], answers: {}, unanswered: [], formUrl: r.apply_url ?? r.url, pageEmails: [] as string[] };
@@ -407,6 +431,15 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
       harvestContacts(db, r.company, (res.pageEmails ?? []).join(" "), "ats_page", res.formUrl);
     } catch (e) { log.warn(`contacts: ${(e as Error).message}`); }
     const t = now();
+    // Unanswered only because the LLM was unavailable (budget, error, timeout): not the job's fault.
+    if (health.failed && res.status === "needs_founder" && /not answerable/.test(res.reason ?? "")) {
+      insApp.run(r.id, r.company_norm, r.role_norm, cv.versionId, runId, "failed", dryRun ? 1 : 0, null, JSON.stringify(res.answers ?? {}), "[]", null,
+        `deferred: LLM unavailable (${health.reason})`.slice(0, 300), t, null, t);
+      audit(db, "apply.deferred", { runId, dryRun, target: `${r.company} — ${r.title}`, detail: { jobId: r.id, reason: health.reason } });
+      log.warn(`apply phase stopped: LLM unavailable (${health.reason}); jobs stay queued`);
+      stats.deferred = true;
+      break;
+    }
     const letter = ("coverLetterUsed" in res ? res.coverLetterUsed : undefined) ?? cachedLetter;
     // Founder: no hand-offs. What cannot be done automatically (captcha, false attestation, legal terms,
     // form not found, a question nothing truthful answers) is SKIPPED with the reason kept for the audit,
@@ -415,7 +448,9 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     insApp.run(r.id, r.company_norm, r.role_norm, cv.versionId, runId, appStatus, dryRun ? 1 : 0, letter || null, JSON.stringify(res.answers ?? {}),
       JSON.stringify((res.screenshots ?? []).map((p: string) => p.split("/").pop())), res.status === "needs_founder" ? res.reason ?? null : null,
       res.status === "failed" ? res.reason ?? null : null, t, res.status === "submitted" || res.status === "dry_run" || res.status === "unconfirmed" ? t : null, t);
-    const jobStatus = res.status === "submitted" || res.status === "unconfirmed" ? "applied" : res.status === "dry_run" ? "scored" : "skipped";
+    // A technical failure (network, browser) gets one more try on a later run; then the job is dropped.
+    const priorFails = res.status === "failed" ? (db.prepare("SELECT COUNT(*) n FROM applications WHERE job_id = ? AND status = 'failed'").get(r.id) as { n: number }).n : 0;
+    const jobStatus = res.status === "submitted" || res.status === "unconfirmed" ? "applied" : res.status === "dry_run" ? "scored" : res.status === "failed" && priorFails < 2 ? "scored" : "skipped";
     db.prepare("UPDATE jobs SET status = ? WHERE id = ?").run(jobStatus, r.id);
     if (res.status === "submitted") { stats.applied++; db.prepare("UPDATE companies SET last_applied_at = ? WHERE name_norm = ?").run(t, r.company_norm); }
     if (res.status === "dry_run") stats.dryRunApplied++;

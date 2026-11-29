@@ -16,7 +16,7 @@ export const DEFAULT_SETTINGS: Settings = {
   minMonthlyUsd: 1500,
   excludePartTime: true,
   models: { fast: "haiku", smart: "sonnet" },
-  llmDailyTokenBudget: 150000,
+  llmDailyTokenBudget: 400000, // Claude Max; 60% discovery / 40% apply reserve (see llm/claudeCli.ts)
   llmJobsPerDay: 40,
   cvReviewEveryDays: 7,
   caps: {

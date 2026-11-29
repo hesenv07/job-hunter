@@ -230,4 +230,11 @@ export const MIGRATIONS: string[] = [
   UPDATE applications SET status = 'skipped' WHERE status = 'needs_founder';
   UPDATE jobs SET status = 'skipped' WHERE status = 'needs_founder';
   `,
+  /* 5: live run #5 ran with the LLM budget spent, so forms were skipped as "not answerable". Requeue every
+        questions-only skip once more (application 'superseded', job back to 'scored'); captcha, attestation,
+        legal and form-not-found skips stay skipped. */ `
+  UPDATE jobs SET status = 'scored' WHERE status = 'skipped' AND id IN (
+    SELECT job_id FROM applications WHERE status = 'skipped' AND job_id IS NOT NULL AND needs_reason LIKE 'required question(s) not answerable%');
+  UPDATE applications SET status = 'superseded' WHERE status = 'skipped' AND needs_reason LIKE 'required question(s) not answerable%';
+  `,
 ];

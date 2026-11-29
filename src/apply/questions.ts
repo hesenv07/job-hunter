@@ -558,7 +558,7 @@ const RULES: Rule[] = [
     resolve: (f) => (f.years_experience === undefined ? null : { key: "years_experience", num: f.years_experience, text: String(f.years_experience) }),
   },
   { name: "current_company", test: (n) => /current (company|employer|organi[sz]ation)|\bemployer\b|present company|^company$|^org$|^organi[sz]ation$/.test(n), resolve: (f) => str("current_company", f.current_company) },
-  { name: "current_title", test: (n) => /current (job |position |role )?(title|role|position)|present (title|role)|^job title$|^title$/.test(n), resolve: (f) => str("current_title", f.current_title) },
+  { name: "current_title", test: (n) => /current (job |position |role )?(title|role|position)|present (title|role)|(most recent|latest|last) (job |position |role )?(title|role|position)|^job title$|^title$/.test(n), resolve: (f) => str("current_title", f.current_title) },
   {
     name: "education",
     test: (n, q) => (/highest (level of )?(education|degree|qualification)|level of education|education level|\bdegree\b|field of study|\bmajor\b|area of study|\b(school|university|college|institution)\b|graduation|graduat(ed|e) (in|year)/.test(n)) && !/high school/.test(n) && !isBoolish(q),
@@ -624,7 +624,15 @@ function findAnswersFact(facts: ProfileFacts, texts: string[]): Fact | null {
 }
 
 function isBoolish(q: Question): boolean {
-  return q.kind === "checkbox" || ((q.kind === "radio" || q.kind === "select" || q.kind === "buttons") && (q.options ?? []).some((o) => /^(yes|no)\b/.test(norm(o))));
+  return q.kind === "checkbox" || ((q.kind === "radio" || q.kind === "select" || q.kind === "buttons" || q.kind === "combobox") && ((q.options ?? []).some((o) => /^(yes|no)\b/.test(norm(o))) || !!affirmOnly(q)));
+}
+
+const BARE_CONFIRM = /^(i )?(acknowledge|confirm|agree|accept)( (and |or )?(acknowledge|confirm|agree|accept))?$/;
+/** The only real option of a choice control, when it is an affirmation ("Yes", "I acknowledge", "Acknowledge/Confirm"). */
+function affirmOnly(q: Question): string | null {
+  if (q.kind === "checkbox" || q.kind === "text" || q.kind === "textarea") return null;
+  const opts = (q.options ?? []).filter((o) => !isPlaceholderOption(o));
+  return opts.length === 1 && /^(yes|i (confirm|agree|acknowledge|accept|have read|understand)|acknowledge|confirm|agree|accept|i do)\b/.test(norm(opts[0])) ? opts[0] : null;
 }
 
 /** EEO choice: the per-field eeo value (or eeo_default); prefers a "decline" option; never guesses a demographic. */
@@ -678,6 +686,13 @@ function resolveRules(q: Question, ctx: AnswerContext): { answer: Answer | null;
   const ans = findAnswersFact(ctx.facts, [labelN]);
   if (ans) return { answer: build(q, ans), factKey: ans.key, matched: true };
 
+  // Bare "Acknowledge/Confirm" / "I confirm" controls: a truthful confirmation, ticked per consent_policy.certify_truthful.
+  if (labelN && BARE_CONFIRM.test(labelN) && (q.kind === "checkbox" || isBoolish(q) || affirmOnly(q))) {
+    if (ctx.facts.consent_policy?.certify_truthful !== "yes") return { answer: null, matched: true, factKey: "policy:certify-founder" };
+    const a: Answer | null = q.kind === "checkbox" ? { kind: "check", checked: true } : affirmOnly(q) ? { kind: "option", option: affirmOnly(q)! } : build(q, { key: "consent_policy.certify_truthful", bool: true });
+    return { answer: a, matched: true, factKey: "consent_policy.certify_truthful" };
+  }
+
   // "I certify the information is accurate": only when the founder opted in (consent_policy.certify_truthful: yes).
   const CERTIFY = /certif|truthful|accurate|true and (correct|complete)|information (provided )?(is|are) (true|accurate|correct)/;
   const CERTIFY_HARD = /\bterms\b|arbitrat|background|non[- ]?compete|\bcosts?\b|\bfees?\b|waive|\bnda\b/;
@@ -708,7 +723,8 @@ function resolveRules(q: Question, ctx: AnswerContext): { answer: Answer | null;
     // data-processing consent for this application only
     if ((q.kind === "checkbox" || (isBoolish(q) && /consent|privacy|gdpr|data (processing|protection)/.test(t))) && DATA_CONSENT.test(t)) {
       if (ctx.facts.consent_policy?.privacy_data_processing === false) return { answer: null, matched: true, factKey: "policy:data-consent-off" };
-      return { answer: build(q, { key: "policy:data-consent", bool: true }), factKey: "policy:data-consent", matched: true };
+      const single = affirmOnly(q);
+      return { answer: single && q.kind !== "checkbox" ? { kind: "option", option: single } : build(q, { key: "policy:data-consent", bool: true }), factKey: "policy:data-consent", matched: true };
     }
   }
   return { answer: null, matched: false };

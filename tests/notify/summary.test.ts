@@ -84,8 +84,8 @@ describe("buildDailySummary", () => {
   it("includes the AI token usage line", () => {
     db.prepare("INSERT INTO llm_usage(ts, day, stage, model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, estimated, ok) VALUES (?,?,?,?,?,?,?,?,?,?)").run(ts, localDay(), "reply", "haiku", 2000, 500, 0, 0, 0, 1);
     const s = buildDailySummary(db, { kind: "run" });
-    expect(s.text).toContain("AI token: 3k / 150k (1 çağırış: reply 3k)");
-    expect(s.html).toContain("AI token: 3k / 150k");
+    expect(s.text).toContain("AI token: 3k / 400k (1 çağırış: reply 3k)");
+    expect(s.html).toContain("AI token: 3k / 400k");
   });
   it("works on an empty database and rejects a bad date", () => {
     expect(buildDailySummary(db, { kind: "run" }).text).toContain("Tapılan vakansiyalar: 0");
