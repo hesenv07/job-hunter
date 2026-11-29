@@ -150,7 +150,7 @@ const requireDb = () => ({ getDb: _getDb });
 const requireSettings = () => ({ loadSettings: _loadSettings });
 
 /** Stages that act on the founder's behalf (apply, outreach, replies) and the profile they depend on. */
-export const ACTION_STAGES = new Set(["letter", "form_map", "email", "reply", "profile"]);
+export const ACTION_STAGES = new Set(["letter", "form_map", "form_answer", "email", "reply", "profile"]);
 /** Share of the daily budget that discovery work (scoring, CV review) may use: the rest is apply's reserve. */
 export const DISCOVERY_SHARE = 0.6;
 

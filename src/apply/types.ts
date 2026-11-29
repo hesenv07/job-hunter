@@ -38,6 +38,8 @@ export interface ApplyInput {
   budgetMs?: number;
   /** Lazily writes the cover letter, only called when a required field needs it (token budget). */
   coverLetterProvider?: () => Promise<string>;
+  /** Answers required questions rules could not (essays, choices, short values), grounded in CV + facts + job. */
+  openAnswerer?: (items: import("./answerer.js").OpenItem[]) => Promise<(import("./questions.js").Answer | null)[]>;
   /** Persistent cache for LLM question mappings. */
   mapCache?: import("./questions.js").MapCache;
 }

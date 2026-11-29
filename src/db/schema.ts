@@ -221,4 +221,8 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX contacts_company ON contacts(company_norm);
   `,
+  /* 4: founder "no hand-offs": parked applications become skipped (reason kept), never a to-do queue */ `
+  UPDATE applications SET status = 'skipped' WHERE status = 'needs_founder';
+  UPDATE jobs SET status = 'skipped' WHERE status = 'needs_founder';
+  `,
 ];

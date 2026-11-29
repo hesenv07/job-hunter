@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Senior Engineer @ Acme (fixture, AI attestation)</title></head>
+<body>
+<form id="application-form" method="post" action="/submit/greenhouse" enctype="multipart/form-data">
+  <label for="first_name">First Name *</label><input id="first_name" name="job_application[first_name]" required>
+  <label for="resume">Resume/CV *</label><input id="resume" name="job_application[resume]" type="file" required>
+  <label for="q1">Why do you want to join Acme? *</label><textarea id="q1" name="q_why" required></textarea>
+  <label><input type="checkbox" name="q_attest" required> I confirm this application was written in my own words, without the use of AI tools. *</label>
+  <button type="submit">Submit application</button>
+</form>
+</body></html>

@@ -34,6 +34,7 @@ import { buildDailySummary, instantAlert } from "../notify/summary.js";
 import { sendTelegram } from "../notify/telegram.js";
 import { notify } from "../notify/macos.js";
 import { harvestContacts } from "../outreach/contacts.js";
+import { answerOpenItems, type OpenItem } from "../apply/answerer.js";
 
 export interface RunOptions {
   dryRun?: boolean;          // CLI --dry-run (OR'ed with settings.dryRun)
@@ -52,6 +53,10 @@ export interface RunStats {
   found: number; newJobs: number; scored: number; aboveThreshold: number; applied: number; dryRunApplied: number;
   needsFounder: number; failed: number; emailsSent: number; emailsDry: number; replies: number;
   perSource: Record<string, { count: number; ms: number; error?: string }>;
+  /** Applications that could not be done automatically (reason in audit / applications.needs_reason). */
+  skipped?: number;
+  /** Submit clicked, confirmation not detected (counts as applied for dedupe; never retried). */
+  unconfirmed?: number;
   cvScore?: number; llmScored?: number; llmCacheHits?: number; topMatches: { id: number; title: string; company: string; score: number; source: string; location: string; url: string }[];
 }
 
@@ -387,7 +392,11 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     audit(db, "apply.attempt", { runId, dryRun, target: `${r.company} — ${r.title}`, detail: { jobId: r.id, ats: r.ats, score: r.score } });
     let res;
     try {
-      res = await applyToJob({ job, facts, cvPath: cv.cv.path, coverLetter: cachedLetter, coverLetterProvider, mapCache, dryRun, screenshotDir: paths.screenshots, browserChannel: s.browserChannel, llm: llm ?? undefined });
+      const openAnswerer = (items: OpenItem[]) => answerOpenItems(items, {
+        llm, profile, facts, cvText: cv.text, company: r.company, job: { title: r.title, description: r.description, location: r.location },
+        cache: mapCache, cacheScope: `${r.company_norm}|${cv.versionId}|${sha(JSON.stringify([facts.writing_rules ?? [], facts.forbidden_claims ?? []]))}`,
+      });
+      res = await applyToJob({ job, facts, cvPath: cv.cv.path, coverLetter: cachedLetter, coverLetterProvider, mapCache, openAnswerer, dryRun, screenshotDir: paths.screenshots, browserChannel: s.browserChannel, llm: llm ?? undefined });
     } catch (e) {
       if (e instanceof KilledError) throw e;
       res = { status: "failed" as const, reason: (e as Error).message.slice(0, 300), screenshots: [], answers: {}, unanswered: [], formUrl: r.apply_url ?? r.url, pageEmails: [] as string[] };
@@ -399,18 +408,22 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
     } catch (e) { log.warn(`contacts: ${(e as Error).message}`); }
     const t = now();
     const letter = ("coverLetterUsed" in res ? res.coverLetterUsed : undefined) ?? cachedLetter;
-    insApp.run(r.id, r.company_norm, r.role_norm, cv.versionId, runId, res.status, dryRun ? 1 : 0, letter || null, JSON.stringify(res.answers ?? {}),
+    // Founder: no hand-offs. What cannot be done automatically (captcha, false attestation, legal terms,
+    // form not found, a question nothing truthful answers) is SKIPPED with the reason kept for the audit,
+    // never queued for him.
+    const appStatus = res.status === "needs_founder" ? "skipped" : res.status;
+    insApp.run(r.id, r.company_norm, r.role_norm, cv.versionId, runId, appStatus, dryRun ? 1 : 0, letter || null, JSON.stringify(res.answers ?? {}),
       JSON.stringify((res.screenshots ?? []).map((p: string) => p.split("/").pop())), res.status === "needs_founder" ? res.reason ?? null : null,
       res.status === "failed" ? res.reason ?? null : null, t, res.status === "submitted" || res.status === "dry_run" || res.status === "unconfirmed" ? t : null, t);
-    const jobStatus = res.status === "submitted" || res.status === "unconfirmed" ? "applied" : res.status === "needs_founder" ? "needs_founder" : res.status === "dry_run" ? "scored" : "skipped";
+    const jobStatus = res.status === "submitted" || res.status === "unconfirmed" ? "applied" : res.status === "dry_run" ? "scored" : "skipped";
     db.prepare("UPDATE jobs SET status = ? WHERE id = ?").run(jobStatus, r.id);
     if (res.status === "submitted") { stats.applied++; db.prepare("UPDATE companies SET last_applied_at = ? WHERE name_norm = ?").run(t, r.company_norm); }
     if (res.status === "dry_run") stats.dryRunApplied++;
-    if (res.status === "needs_founder") stats.needsFounder++;
+    if (res.status === "needs_founder") stats.skipped = (stats.skipped ?? 0) + 1;
     if (res.status === "needs_founder" || res.status === "dry_run" || res.status === "submitted" || res.status === "unconfirmed") touched.add(r.company_norm);
     if (res.status === "failed") stats.failed++;
-    if (res.status === "unconfirmed") stats.needsFounder++;
-    audit(db, `apply.${res.status}`, { runId, dryRun, target: `${r.company} — ${r.title}`, detail: { jobId: r.id, reason: res.reason ?? null, formUrl: res.formUrl } });
+    if (res.status === "unconfirmed") stats.unconfirmed = (stats.unconfirmed ?? 0) + 1;
+    audit(db, `apply.${appStatus}`, { runId, dryRun, target: `${r.company} — ${r.title}`, detail: { jobId: r.id, reason: res.reason ?? null, formUrl: res.formUrl } });
   }
   void kvGet;
 }

@@ -296,3 +296,35 @@ describe("2026 ATS markup (regressions from the first live run)", () => {
     expect(srv.submissions.length).toBe(before);
   });
 });
+
+describe("founder: answer everything (essays, defaults), skip only what cannot be true", () => {
+  const answerer = (calls: { n: number }) => async (items: import("../../src/apply/answerer.js").OpenItem[]) => {
+    calls.n++;
+    return items.map((it) => it.kind === "essay"
+      ? { kind: "text" as const, value: it.q.label.startsWith("Why") ? "Acme builds developer tools, and I build them too." : "I led the E-Qanun.ai platform from design to production." }
+      : it.kind === "choice" ? { kind: "option" as const, option: "No" } : null);
+  };
+  it("required essays and choice questions are answered in one call and the form is submitted", async () => {
+    const before = srv.submissions.length;
+    const calls = { n: 0 };
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "essays"), 31), { openAnswerer: answerer(calls) }));
+    expect(res.reason).toBeUndefined();
+    expect(res.status).toBe("submitted");
+    expect(calls.n).toBe(1);
+    const { fields } = last();
+    expect(srv.submissions.length).toBe(before + 1);
+    expect(one(fields, "q_why")).toContain("Acme builds developer tools");
+    expect(one(fields, "q_why")).not.toContain("Dear team"); // a question gets an answer, not the cover letter
+    expect(one(fields, "q_system")).toContain("E-Qanun.ai");
+    expect(one(fields, "q_interviewed")).toBe("No");
+  });
+  it("an attestation that would be false (no AI / own words) stops the application before any LLM call", async () => {
+    const before = srv.submissions.length;
+    const calls = { n: 0 };
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "attestation"), 32), { openAnswerer: answerer(calls) }));
+    expect(res.status).toBe("needs_founder"); // mapped to 'skipped' by the daily run
+    expect(res.reason).toMatch(/false attestation/);
+    expect(calls.n).toBe(0);
+    expect(srv.submissions.length).toBe(before);
+  });
+});

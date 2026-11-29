@@ -11,6 +11,7 @@ import { isAllowedAtsUrl } from "./urls.js";
 import { BLOCKER_SCRIPT, OPTIONS_SCRIPT, ROOT_SCRIPT, SCAN_SCRIPT, STATE_SCRIPT } from "./pageScripts.js";
 import { describeAnswer, isPlaceholderOption, resolveQuestions, wantsCoverLetter, type Answer, type Question, type QuestionKind } from "./questions.js";
 import type { ApplyInput, ApplyResult } from "./types.js";
+import { FALSE_ATTESTATION, itemFor } from "./answerer.js";
 
 export interface AdapterSpec {
   ats: AtsKind;
@@ -332,13 +333,31 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
           hints: [f.placeholder, f.name, f.elId].filter(Boolean),
         });
       }
-      // The cover letter is only written when a REQUIRED field needs it AND every other required field is
-      // answerable (otherwise the application parks anyway and the letter tokens are wasted).
       ctxQ.coverLetter = coverLetter;
       const resolved = await resolveQuestions(qs, ctxQ);
-      const coverIdx = qs.map((q, k) => (wantsCoverLetter(q) ? k : -1)).filter((k) => k >= 0);
-      const blocking = qs.some((q, k) => q.required && !resolved[k].answer && !coverIdx.includes(k) && q.kind !== "file");
-      if (!coverLetter.trim() && !blocking && coverIdx.some((k) => qs[k].required)) {
+      // A required attestation that an AI-assisted application would make falsely ("own words", "no AI"): stop.
+      const attest = qs.findIndex((q, k) => q.required && !resolved[k].answer && FALSE_ATTESTATION.test(q.label));
+      if (attest >= 0) {
+        await shot(page, "attestation");
+        return finish("needs_founder", `false attestation required (not signed): ${qs[attest].label.slice(0, 160)}`);
+      }
+      // Founder: answer everything automatically. Required questions that rules/fact mapping left open (and
+      // question-style "Why us?" fields) go to ONE grounded LLM call; legal/policy-flagged ones never do.
+      const questionish = (q: Question) => /\?\s*$|^(why|what|how|tell|describe|share)\b/i.test(q.label.trim()) && !/cover letter|additional information|anything else/i.test(q.label);
+      const policy = (k: number) => (resolved[k].factKey ?? "").startsWith("policy:");
+      const openIdx = input.openAnswerer
+        ? qs.map((q, k) => (q.required && !policy(k) && (!resolved[k].answer || (resolved[k].factKey === "cover_letter" && questionish(q))) && itemFor(q) ? k : -1)).filter((k) => k >= 0)
+        : [];
+      const coverIdx = qs.map((q, k) => (wantsCoverLetter(q) && !openIdx.includes(k) ? k : -1)).filter((k) => k >= 0);
+      const blocking = qs.some((q, k) => q.required && !resolved[k].answer && !openIdx.includes(k) && !coverIdx.includes(k) && q.kind !== "file");
+      if (!blocking && openIdx.length && input.openAnswerer) {
+        const answers = await input.openAnswerer(openIdx.map((k) => itemFor(qs[k])!));
+        openIdx.forEach((k, j) => { const a = answers[j]; resolved[k] = a ? { answer: a, source: "llm", factKey: "answerer" } : { answer: null, source: "none" }; });
+      }
+      // The cover letter is only written when a REQUIRED field needs it AND every other required field is
+      // answerable (otherwise the application stops anyway and the letter tokens are wasted).
+      const stillBlocked = qs.some((q, k) => q.required && !resolved[k].answer && !coverIdx.includes(k) && q.kind !== "file");
+      if (!coverLetter.trim() && !stillBlocked && coverIdx.some((k) => qs[k].required)) {
         await ensureLetter();
         for (const k of coverIdx) {
           const q = qs[k];
