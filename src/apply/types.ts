@@ -40,6 +40,8 @@ export interface ApplyInput {
   coverLetterProvider?: () => Promise<string>;
   /** Answers required questions rules could not (essays, choices, short values), grounded in CV + facts + job. */
   openAnswerer?: (items: import("./answerer.js").OpenItem[]) => Promise<(import("./questions.js").Answer | null)[]>;
+  /** Optional human relay for e-mailed security codes (setting verificationRelay). Never reads the mailbox. */
+  verificationRelay?: (job: { company: string; title: string }) => Promise<string | null>;
   /** Persistent cache for LLM question mappings. */
   mapCache?: import("./questions.js").MapCache;
 }
@@ -60,6 +62,8 @@ export interface ApplyResult {
   unanswered: string[];
   confirmationText?: string;
   formUrl: string;
+  /** Status + start of the ATS's response to the submit request (diagnostics). */
+  submitResponse?: string;
   /** E-mail addresses printed on the ATS page (contacts store). */
   pageEmails?: string[];
   /** The cover letter text actually available/used (may be empty when no field needed one). */

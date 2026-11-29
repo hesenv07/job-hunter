@@ -41,6 +41,10 @@ interface RawField {
 const ACTION_TIMEOUT_MS = 5_000;
 /** Whole-application budget (open, fill, submit). Overruns end as needs_founder, never as a half-filled submit. */
 export const APPLY_BUDGET_MS = 180_000;
+/** Greenhouse (and similar) e-mailed one-time code shown AFTER submit: an explicit human check. */
+export const VERIFY_STEP = /verification code (was|has been) sent|enter the \d+[- ]character code|code to confirm you'?re a human|security code/i;
+/** Reason used when the security-code step could not be completed (no relay / no reply in time). */
+export const VERIFY_NOT_DONE = "email verification not completed";
 const SUBMIT_TEXT = /^\s*(submit|send)( (my |your |the )?application)?\s*$/i;
 
 const CONFIRM_TEXT = /thank you for (applying|your application|submitting)|thanks for applying|application (has been |was )?(successfully )?(submitted|received|sent)|we('ve| have) received your application|successfully submitted|your application is (in|complete)/i;
@@ -426,10 +430,19 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
     if (blockedHost || !isAllowedAtsUrl(spec.ats, page.url())) return offHost();
     const urlBefore = page.url();
     clicked = true;
+    // Record what the ATS answered to the submit request (diagnostics for "clicked, nothing happened").
+    page.on("response", (resp) => {
+      try {
+        const req = resp.request();
+        if (req.method() !== "POST" || !/submit|application|apply/i.test(req.url()) || !isAllowedAtsUrl(spec.ats, req.url())) return;
+        void resp.text().then((t) => { result.submitResponse = `${resp.status()} ${t.replace(/\s+/g, " ").slice(0, 300)}`; }).catch(() => undefined);
+      } catch { /* ignore */ }
+    });
     await submitBtn.click();
+    let verified = false;
 
     // wait for a confirmation signal; never retry the click
-    const deadline = Date.now() + timeout;
+    let deadline = Date.now() + timeout;
     let lastInvalid: string[] = [];
     while (Date.now() < deadline) {
       await page.waitForTimeout(400);
@@ -444,12 +457,36 @@ export async function runApplication(spec: AdapterSpec, input: ApplyInput, formU
         return finish("submitted");
       }
       if (blockedHost) { await shot(page, "off-host"); return finish("unconfirmed", `navigation left the ATS host (${blockedHost}) after submit; unconfirmed, do not retry`); }
+      // E-mailed security code ("enter the 8-character code to confirm you're a human"): an explicit human
+      // check. The code is NEVER read from the mailbox. Optional founder relay (setting verificationRelay),
+      // and when no code arrives the application stops here (it was not submitted) and the caller e-mails the company.
+      if (!verified && VERIFY_STEP.test(st.text)) {
+        await shot(page, "verification-code");
+        if (!input.verificationRelay) return finish("needs_founder", VERIFY_NOT_DONE);
+        const code = (await input.verificationRelay({ company: input.job.company, title: input.job.title }).catch(() => null))?.replace(/[\s-]/g, "") ?? "";
+        if (!/^[A-Za-z0-9]{4,12}$/.test(code)) return finish("needs_founder", VERIFY_NOT_DONE);
+        const boxes = page.locator('input[maxlength="1"]:visible');
+        const nBoxes = await boxes.count();
+        if (nBoxes >= code.length) {
+          for (let i = 0; i < code.length; i++) await boxes.nth(i).fill(code[i]);
+        } else {
+          const one = page.locator('input[autocomplete="one-time-code"]:visible, input[aria-label*="code" i]:visible, input[id*="code" i]:visible, input[name*="code" i]:visible').first();
+          await one.fill(code);
+        }
+        verified = true;
+        await page.waitForTimeout(500);
+        const again = page.locator(spec.submitSelector).filter({ visible: true }).first();
+        for (let i = 0; i < 20 && !(await again.isEnabled().catch(() => false)); i++) await page.waitForTimeout(250);
+        await again.click();
+        deadline = Date.now() + timeout;
+        continue;
+      }
       const after = await blockers(page);
       if (after.captcha) { await shot(page, "captcha-after-submit"); return finish("needs_founder", `${after.captcha} appeared after submit: submission not confirmed`); }
       lastInvalid = st.invalid;
     }
     await shot(page, "no-confirmation");
-    return finish("unconfirmed", `submit clicked but no confirmation detected (may or may not have been sent; do not retry)${lastInvalid.length ? `; page shows: ${lastInvalid.join(" | ").slice(0, 250)}` : ""}`);
+    return finish("unconfirmed", `submit clicked but no confirmation detected (may or may not have been sent; do not retry)${lastInvalid.length ? `; page shows: ${lastInvalid.join(" | ").slice(0, 250)}` : ""}${result.submitResponse ? `; ATS answered: ${result.submitResponse.slice(0, 200)}` : ""}`);
   } catch (e) {
     if (watchdogFired && !clicked) return finish("needs_founder", `time budget (${Math.round(budgetMs / 1000)}s) exceeded: page stopped responding`);
     if (clicked) return finish("unconfirmed", `error after submit click: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160)}`);

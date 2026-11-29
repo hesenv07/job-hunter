@@ -16,6 +16,7 @@ export interface InboxResult { processed: number; replies: number; byClass: Reco
 
 /** Job boards / aggregators: their mail mentions company names but is never a reply to us. */
 const AGGREGATOR = /(^|\.)(glassdoor\.com|linkedin\.com|indeed\.com|ziprecruiter\.com|monster\.com|wellfound\.com|angel\.co|otta\.com|welcometothejungle\.com|himalayas\.app|remoteok\.com|weworkremotely\.com|remotive\.com|jobicy\.com|arbeitnow\.com|relocate\.me|stepstone\.[a-z.]+|xing\.com|hh\.ru|substack\.com|medium\.com|google\.com|github\.com)$/;
+const SECURITY_CODE_MAIL = /security code|verification code|one[- ]time (pass)?code|confirm your email/i;
 /** Application statuses that mean something was actually sent to the company. */
 const SENT_APP = "('submitted','unconfirmed','replied','interview','rejected','offer')";
 
@@ -58,6 +59,8 @@ function linkEmail(db: DB, e: IncomingEmail): Link {
   }
   // Job-board / aggregator mail (alerts, newsletters) is never a reply, whatever company it names.
   if (AGGREGATOR.test(e.fromDomain)) return none;
+  // ATS one-time security codes are a human check for the founder: never acted on (and never read for the code).
+  if (SECURITY_CODE_MAIL.test(e.subject)) return none;
   // 2. Sender domain == company domain / outreach recipient domain
   if (e.fromDomain && !FREE_MAIL.has(e.fromDomain)) {
     const rows = db.prepare(`${OUT} WHERE status IN ('sent','replied') AND dry_run = 0 ORDER BY id DESC LIMIT 500`).all() as OutreachRow[];
@@ -119,6 +122,13 @@ function applyOutcome(db: DB, e: IncomingEmail, c: Classification, link: Link, r
     for (const a of addrs) suppress(db, a, "opt_out");
     for (const d of domains) if (d && !FREE_MAIL.has(d)) suppress(db, "@" + d, "opt_out");
     audit(db, "mail.opt_out", { target: o?.company_norm ?? e.fromDomain });
+  }
+  // Any message from the company about an application whose submit could not be confirmed on screen
+  // ("Thanks for applying", a rejection, an invite) proves it was received.
+  if (app && app.status === "unconfirmed") {
+    db.prepare("UPDATE applications SET status = 'submitted', updated_at = ? WHERE id = ?").run(ts, app.id);
+    audit(db, "apply.confirmed_by_email", { target: link.companyNorm ?? e.fromDomain, detail: { applicationId: app.id, cls: c.cls } });
+    app.status = "submitted";
   }
   if (c.cls === "auto_ack") {
     if (app && !app.outcome) db.prepare("UPDATE applications SET outcome = 'auto_ack', outcome_at = ?, updated_at = ? WHERE id = ?").run(ts, ts, app.id);

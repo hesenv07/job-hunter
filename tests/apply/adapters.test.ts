@@ -328,3 +328,25 @@ describe("founder: answer everything (essays, defaults), skip only what cannot b
     expect(srv.submissions.length).toBe(before);
   });
 });
+
+describe("Greenhouse e-mailed security code step (human relay, never read from the mailbox)", () => {
+  it("relay returns the code: boxes are filled, the form is submitted and confirmed", async () => {
+    const before = srv.submissions.length;
+    const asked: string[] = [];
+    const res = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "verify"), 41), { verificationRelay: async (j) => { asked.push(`${j.company} - ${j.title}`); return "AB12 CD34"; } }));
+    expect(res.reason).toBeUndefined();
+    expect(res.status).toBe("submitted");
+    expect(asked).toEqual(["Acme - Senior Engineer"]);
+    expect(srv.submissions.length).toBe(before + 1);
+    expect(one(last().fields, "security_code")).toBe("AB12CD34");
+  });
+  it("no code in time (or no relay): nothing is posted, reason 'email verification not completed'", async () => {
+    const before = srv.submissions.length;
+    const r1 = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "verify"), 42), { verificationRelay: async () => null }));
+    expect(r1.status).toBe("needs_founder");
+    expect(r1.reason).toBe("email verification not completed");
+    const r2 = await applyToJob(inputFor(env, jobFor("greenhouse", url("greenhouse", "verify"), 43)));
+    expect(r2.reason).toBe("email verification not completed");
+    expect(srv.submissions.length).toBe(before);
+  });
+});

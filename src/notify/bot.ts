@@ -1,6 +1,7 @@
 import type { DB } from "../db/index.js";
 import { getDb, kvGet, kvSet } from "../db/index.js";
 import { log } from "../core/log.js";
+import { codeKey, listPending, matchCodeReply } from "./verifyRelay.js";
 import { escapeHtml, getTelegramSecrets, sendTelegram, telegramApi, redactToken, type FetchLike, type TgSecrets } from "./telegram.js";
 
 export const COMMANDS = ["status", "pause", "resume", "today"] as const;
@@ -31,6 +32,7 @@ export async function pollOnce(db: DB, handlers: BotHandlers, opts: PollOpts = {
   if (!s) return [];
   const offset = Number(kvGet(db, "tg_offset") ?? "0") || 0;
   const timeout = opts.timeoutSec ?? 25;
+  kvSet(db, "tg_poll_at", new Date().toISOString()); // lets the verification relay know a poller is alive
   const updates = await telegramApi<Update[]>("getUpdates", { offset, timeout, allowed_updates: ["message"] }, { token: s.token, fetch: opts.fetch, timeoutMs: (timeout + 10) * 1000 });
   const ran: BotCommand[] = [];
   for (const u of updates ?? []) {
@@ -39,7 +41,17 @@ export async function pollOnce(db: DB, handlers: BotHandlers, opts: PollOpts = {
     const chatId = m?.chat?.id;
     if (!m || m.chat?.type !== "private" || chatId === undefined || String(chatId) !== s.chatId || m.from?.is_bot) continue;
     const cmd = parseCommand(m.text);
-    if (!cmd) continue;
+    if (!cmd) {
+      // A security code the founder typed for a pending application: "<Company> <code>" (or a bare code).
+      const pending = listPending(db);
+      if (pending.length && (m.text ?? "").trim()) {
+        const r = matchCodeReply(m.text ?? "", pending);
+        if ("item" in r) kvSet(db, codeKey(r.item.id), r.code);
+        const reply = "item" in r ? `${r.item.company}: kod qəbul edildi, göndərilir.` : r.error;
+        await sendTelegram(escapeHtml(reply), { fetch: opts.fetch, secrets: s, force: true }).catch(() => 0);
+      }
+      continue;
+    }
     let reply: string;
     try {
       reply = await handlers[cmd]();

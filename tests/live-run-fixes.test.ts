@@ -88,13 +88,15 @@ describe("scoring: senior+ titles are never penalised for level", () => {
   });
 });
 
-describe("freshness: postings older than 30 days are never acted on", () => {
+describe("freshness: postings older than 60 days are never acted on", () => {
   it("isStale uses posted_at, else first_seen_at", async () => {
     const { isStale } = await import("../src/run/daily.js");
     const d = (days: number) => new Date(Date.now() - days * 86400000).toISOString();
-    expect(isStale({ posted_at: d(31), first_seen_at: d(1) })).toBe(true);
-    expect(isStale({ posted_at: d(5), first_seen_at: d(40) })).toBe(false);
-    expect(isStale({ posted_at: null, first_seen_at: d(45) })).toBe(true);
+    expect(isStale({ posted_at: d(61), first_seen_at: d(1) })).toBe(true);
+    expect(isStale({ posted_at: d(45), first_seen_at: d(1) })).toBe(false); // founder: 60-day window
+    expect(isStale({ posted_at: d(5), first_seen_at: d(80) })).toBe(false);
+    expect(isStale({ posted_at: null, first_seen_at: d(70) })).toBe(true);
+    expect(isStale({ posted_at: d(31), first_seen_at: d(1) }, Date.now(), 30)).toBe(true);
     expect(isStale({ posted_at: "garbage", first_seen_at: d(2) })).toBe(false);
   });
 });

@@ -167,10 +167,15 @@ export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ct
       log.warn(`discover failed: ${(e as Error).message}`);
       continue;
     }
-    const to = found?.email.toLowerCase();
-    const comp = found ? { email_source_url: found.sourceUrl } : null;
-    if (!to || !comp || !isRoleAddress(to)) { skip("no_public_email"); continue; }
-    saveContact(db, { company: c.company, email: to, source: "careers_page", sourceUrl: comp.email_source_url });
+    let to = found?.email.toLowerCase();
+    let comp = found ? { email_source_url: found.sourceUrl } : null;
+    if (to && comp && isRoleAddress(to)) saveContact(db, { company: c.company, email: to, source: "careers_page", sourceUrl: comp.email_source_url });
+    else {
+      // No role mailbox on the site: a hiring contact already collected from the job post / ATS page / replies.
+      const known = bestContact(db, companyNorm);
+      to = known?.email; comp = known ? { email_source_url: known.source_url ?? `contact:${known.source}` } : null;
+    }
+    if (!to || !comp) { skip("no_public_email"); continue; }
     if (isSuppressed(db, to)) { skip("suppressed"); continue; }
 
     const letter = await composeOutreach(llm, { profile: ctx.profile, facts: ctx.facts, company: c.company, job: { title: c.title, description: c.description, url: c.url } }).catch(() => null);

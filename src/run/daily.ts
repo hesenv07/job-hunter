@@ -35,7 +35,10 @@ import { getGmailAppPassword } from "../mail/secrets.js";
 import { buildDailySummary, instantAlert } from "../notify/summary.js";
 import { sendTelegram } from "../notify/telegram.js";
 import { notify } from "../notify/macos.js";
-import { harvestContacts } from "../outreach/contacts.js";
+import { bestContact, harvestContacts } from "../outreach/contacts.js";
+import { normCompany } from "../core/normalize.js";
+import { reportRelayOutcome, requestVerificationCode } from "../notify/verifyRelay.js";
+import { VERIFY_NOT_DONE } from "../apply/engine.js";
 import { answerOpenItems, type OpenItem } from "../apply/answerer.js";
 
 export interface RunOptions {
@@ -204,10 +207,11 @@ export async function runDaily(opts: RunOptions = {}): Promise<{ runId: number |
           // Same bar as auto-apply (LLM confirmation is a soft signal, not a gate). Only jobs we cannot apply to
           // via an ATS form, and only those with a company site we can trust (given by the source, or the
           // company's own domain named in the posting): without one, discovery can never find an address.
-          const candidates = (db.prepare(`SELECT * FROM jobs WHERE status IN ('scored') AND eligible = 1 AND score >= ? ORDER BY (score_llm IS NOT NULL) DESC, score DESC LIMIT 300`).all(settings.scoreThreshold) as JobRowDb[])
-            .filter((j) => !canAutoApply(jobForApply(j)))
+          // 'email_queue': ATS forms that stopped at an e-mailed security code (Greenhouse): e-mail the company instead.
+          const candidates = (db.prepare(`SELECT * FROM jobs WHERE ((status = 'scored' AND score >= ?) OR status = 'email_queue') AND eligible = 1 ORDER BY (status = 'email_queue') DESC, (score_llm IS NOT NULL) DESC, score DESC LIMIT 300`).all(settings.scoreThreshold) as JobRowDb[])
+            .filter((j) => j.status === "email_queue" || !canAutoApply(jobForApply(j)))
             .map((j) => ({ jobId: j.id, company: j.company, companyUrl: j.company_url || siteFromJobText(j.company, j.description), title: j.title, description: j.description, url: j.url, score: j.score ?? 0 }))
-            .filter((c) => !!c.companyUrl)
+            .filter((c) => !!c.companyUrl || !!bestContact(db, normCompany(c.company)))
             .slice(0, 60);
           const r = await runOutreach(db, llm, settings, { runId, dryRun, cvPath: cv.cv.path, cvVersionId: cv.versionId, profile, facts, candidates });
           stats.emailsSent = r.sent;
@@ -268,13 +272,23 @@ async function scoreJobs(db: DB, s: Settings, profile: CandidateProfile, facts: 
   }
   // Founder: only jobs posted in the last MAX_JOB_AGE_DAYS (posted_at, else first_seen_at). Older ones are
   // skipped as 'stale' before any LLM token, application or e-mail is spent on them.
+  const maxAge = s.maxJobAgeDays ?? MAX_JOB_AGE_DAYS;
+  // Window widened (or posted_at corrected): jobs skipped as stale that are inside the window again go back.
+  const staleRows = db.prepare(`SELECT id, posted_at, first_seen_at, score, eligible, score_reasons_json FROM jobs WHERE status = 'skipped' AND score_reasons_json LIKE '%"stale: %'`).all() as Pick<JobRowDb, "id" | "posted_at" | "first_seen_at" | "score" | "eligible" | "score_reasons_json">[];
+  const restore = db.prepare("UPDATE jobs SET status = ?, score_reasons_json = ? WHERE id = ?");
+  for (const r of staleRows) {
+    if (isStale(r, Date.now(), maxAge)) continue;
+    let reasons: string[] = [];
+    try { reasons = JSON.parse(r.score_reasons_json ?? "[]"); } catch { /* ignore */ }
+    restore.run(r.eligible === 1 && (r.score ?? 0) >= s.scoreThreshold ? "scored" : r.eligible === 1 ? "below_threshold" : "ineligible", JSON.stringify(reasons.filter((x) => !String(x).startsWith("stale: "))), r.id);
+  }
   const open = db.prepare("SELECT id, posted_at, first_seen_at, score_reasons_json FROM jobs WHERE status IN ('scored','below_threshold')").all() as Pick<JobRowDb, "id" | "posted_at" | "first_seen_at" | "score_reasons_json">[];
   const markStale = db.prepare("UPDATE jobs SET status = 'skipped', score_reasons_json = ? WHERE id = ?");
   for (const r of open) {
-    if (!isStale(r)) continue;
+    if (!isStale(r, Date.now(), maxAge)) continue;
     let reasons: string[] = [];
     try { reasons = JSON.parse(r.score_reasons_json ?? "[]"); } catch { /* ignore */ }
-    markStale.run(JSON.stringify([`stale: posted more than ${MAX_JOB_AGE_DAYS} days ago`, ...reasons].slice(0, 8)), r.id);
+    markStale.run(JSON.stringify([`stale: posted more than ${maxAge} days ago`, ...reasons].slice(0, 8)), r.id);
   }
   // Founder: engineering roles only. Re-check EVERY open job's title (LLM-scored and older ones too), so a
   // change to excludeTitleKeywords also empties the queue of roles that are now excluded.
@@ -372,13 +386,13 @@ export function excludeQueuedTitles(db: DB, s: Settings): number {
 }
 
 /** Founder rule: never apply to / e-mail about postings older than this. */
-export const MAX_JOB_AGE_DAYS = 30;
+export const MAX_JOB_AGE_DAYS = 60;
 
 /** Posted more than MAX_JOB_AGE_DAYS ago (posted_at when known and sane, else first_seen_at). */
-export function isStale(r: { posted_at: string | null; first_seen_at: string }, nowMs = Date.now()): boolean {
+export function isStale(r: { posted_at: string | null; first_seen_at: string }, nowMs = Date.now(), maxDays = MAX_JOB_AGE_DAYS): boolean {
   const posted = r.posted_at ? Date.parse(r.posted_at) : NaN;
   const t = Number.isFinite(posted) && posted <= nowMs + 86400000 ? posted : Date.parse(r.first_seen_at);
-  return Number.isFinite(t) && nowMs - t > MAX_JOB_AGE_DAYS * 86400000;
+  return Number.isFinite(t) && nowMs - t > maxDays * 86400000;
 }
 
 function jobContentHashProfile(p: CandidateProfile): string {
@@ -421,7 +435,13 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
   // aggregators); within those, the founder's core roles (Software/Frontend/Backend/Full-stack Engineer, Tech Lead,
   // Engineering Manager, AI Engineer, Architect) go first. Stable sort keeps the SQL order inside each group.
   const candidates = (db.prepare(`SELECT * FROM jobs WHERE status = 'scored' AND eligible = 1 AND score >= ? ORDER BY (ats IN (${APPLY_ATS_SQL})) DESC, (score_llm IS NOT NULL) DESC, score DESC, first_seen_at DESC LIMIT 1000`).all(s.scoreThreshold) as JobRowDb[])
-    .sort(applyOrder);
+    .sort(applyOrder)
+    // With the code relay on, Greenhouse forms (which may stop for an e-mailed code and wait up to 10 min for
+    // the founder) go last, one at a time, so the other applications never wait.
+    .sort((a, b) => (s.verificationRelay ? Number(a.ats === "greenhouse") - Number(b.ats === "greenhouse") : 0));
+  // One code request at a time (applications run sequentially); the founder answers "<Company> <code>".
+  let relayUsed = false;
+  const relay = s.verificationRelay ? (j: { company: string; title: string }) => { relayUsed = true; return requestVerificationCode(db, j); } : undefined;
   const mapCache = { get: (k: string) => cacheGet<unknown>(db, k), put: (k: string, v: unknown) => cachePut(db, k, v) };
   const insApp = db.prepare(`INSERT INTO applications(job_id, company_norm, role_norm, cv_version_id, run_id, method, status, dry_run, cover_letter, answers_json, screenshots_json, needs_reason, error, created_at, submitted_at, updated_at)
     VALUES (?,?,?,?,?,'ats',?,?,?,?,?,?,?,?,?,?)`);
@@ -479,7 +499,7 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
         llm: trackedLlm, profile, facts, cvText: cv.text, company: r.company, job: { title: r.title, description: r.description, location: r.location },
         cache: mapCache, cacheScope: `${r.company_norm}|${cv.versionId}|${sha(JSON.stringify([facts.writing_rules ?? [], facts.forbidden_claims ?? []]))}`,
       });
-      res = await applyToJob({ job, facts, cvPath: cv.cv.path, coverLetter: cachedLetter, coverLetterProvider, mapCache, openAnswerer, dryRun, screenshotDir: paths.screenshots, browserChannel: s.browserChannel, llm: trackedLlm ?? undefined });
+      res = await applyToJob({ job, facts, cvPath: cv.cv.path, coverLetter: cachedLetter, coverLetterProvider, mapCache, openAnswerer, verificationRelay: relay, dryRun, screenshotDir: paths.screenshots, browserChannel: s.browserChannel, llm: trackedLlm ?? undefined });
     } catch (e) {
       if (e instanceof KilledError) throw e;
       res = { status: "failed" as const, reason: (e as Error).message.slice(0, 300), screenshots: [], answers: {}, unanswered: [], formUrl: r.apply_url ?? r.url, pageEmails: [] as string[] };
@@ -509,7 +529,15 @@ async function applyPhase(db: DB, s: Settings, profile: CandidateProfile, facts:
       res.status === "failed" ? res.reason ?? null : null, t, res.status === "submitted" || res.status === "dry_run" || res.status === "unconfirmed" ? t : null, t);
     // A technical failure (network, browser) gets one more try on a later run; then the job is dropped.
     const priorFails = res.status === "failed" ? (db.prepare("SELECT COUNT(*) n FROM applications WHERE job_id = ? AND status = 'failed'").get(r.id) as { n: number }).n : 0;
-    const jobStatus = res.status === "submitted" || res.status === "unconfirmed" ? "applied" : res.status === "dry_run" ? "scored" : res.status === "failed" && priorFails < 2 ? "scored" : "skipped";
+    // Security-code step not completed (no code from the founder within 10 min, or relay off/failed): the form
+    // was NOT submitted. The job goes to the outreach flow (cold e-mail with the CV, normal caps) instead.
+    const verifyQueue = res.status === "needs_founder" && res.reason === VERIFY_NOT_DONE;
+    if (relayUsed) {
+      relayUsed = false;
+      await reportRelayOutcome(r.company, res.status === "submitted", res.status === "submitted" ? undefined : verifyQueue ? "kod vaxtında gəlmədi, şirkətə e-poçt göndəriləcək" : res.reason);
+    }
+    const jobStatus = res.status === "submitted" || res.status === "unconfirmed" ? "applied" : res.status === "dry_run" ? "scored"
+      : verifyQueue ? "email_queue" : res.status === "failed" && priorFails < 2 ? "scored" : "skipped";
     db.prepare("UPDATE jobs SET status = ? WHERE id = ?").run(jobStatus, r.id);
     if (res.status === "submitted") { stats.applied++; db.prepare("UPDATE companies SET last_applied_at = ? WHERE name_norm = ?").run(t, r.company_norm); }
     if (res.status === "dry_run") stats.dryRunApplied++;

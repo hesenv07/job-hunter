@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Senior Engineer @ Acme (fixture, e-mailed security code step)</title></head>
+<body>
+<!-- After the first submit Greenhouse e-mails an 8-character code and shows 8 single-character boxes;
+     the submit button stays disabled until all are filled. Only the second submit posts the application. -->
+<form id="application-form">
+  <label for="first_name">First Name *</label><input id="first_name" required>
+  <label for="email">Email *</label><input id="email" required>
+  <label for="resume">Resume/CV *</label><input id="resume" type="file" required>
+  <div id="verify" style="display:none">
+    <p>A verification code was sent to j***@example.com. To submit your application, enter the 8-character code to confirm you're a human.</p>
+    <label>Security code</label>
+    <div id="boxes"></div>
+  </div>
+  <button type="submit" id="submit">Submit application</button>
+</form>
+<script>
+var stage = 0;
+var boxes = document.getElementById("boxes");
+for (var i = 0; i < 8; i++) { var b = document.createElement("input"); b.setAttribute("maxlength", "1"); b.className = "code"; b.setAttribute("aria-label", "Security code character " + (i + 1)); boxes.appendChild(b); }
+function code() { return Array.prototype.map.call(document.querySelectorAll(".code"), function (x) { return x.value; }).join(""); }
+document.querySelectorAll(".code").forEach(function (b) { b.addEventListener("input", function () { document.getElementById("submit").disabled = code().length < 8; }); });
+document.getElementById("application-form").addEventListener("submit", function (e) {
+  e.preventDefault();
+  if (stage === 0) { stage = 1; document.getElementById("verify").style.display = "block"; document.getElementById("submit").disabled = true; return; }
+  var fd = new FormData();
+  fd.append("first_name", document.getElementById("first_name").value);
+  fd.append("security_code", code());
+  var f = document.getElementById("resume").files[0]; if (f) fd.append("resume", f, f.name);
+  fetch("/submit/greenhouse", { method: "POST", body: fd, redirect: "manual" }).then(function () { location.href = "/greenhouse/confirmation.html"; });
+});
+</script>
+</body></html>

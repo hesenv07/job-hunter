@@ -113,6 +113,10 @@ export interface Settings {
   browserChannel: "chrome" | "chromium";
   scheduleHour: number;         // 9
   scheduleMinute: number;       // 30
+  /** Ask the founder (Telegram) for e-mailed security codes during apply (default on). No code: outreach instead. */
+  verificationRelay?: boolean;
+  /** Only apply to / e-mail about jobs posted within this many days (posted_at, else first_seen_at). */
+  maxJobAgeDays?: number;
 }
 
 export interface LanguageFact { language: string; level?: string }

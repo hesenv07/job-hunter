@@ -41,6 +41,8 @@ export const DEFAULT_SETTINGS: Settings = {
   browserChannel: "chrome",
   scheduleHour: 9,
   scheduleMinute: 30,
+  verificationRelay: true,
+  maxJobAgeDays: 60, // founder types Greenhouse e-mail codes to the bot; never read from IMAP
 };
 
 const str = z.string().max(200);
@@ -84,6 +86,8 @@ export const SettingsSchema = z.object({
   browserChannel: z.enum(["chrome", "chromium"]),
   scheduleHour: z.number().int().min(0).max(23),
   scheduleMinute: z.number().int().min(0).max(59),
+  verificationRelay: z.boolean(),
+  maxJobAgeDays: z.number().int().min(7).max(365),
 });
 
 function merge<T>(base: T, over: unknown): T {

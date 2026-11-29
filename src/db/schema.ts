@@ -237,4 +237,14 @@ export const MIGRATIONS: string[] = [
     SELECT job_id FROM applications WHERE status = 'skipped' AND job_id IS NOT NULL AND needs_reason LIKE 'required question(s) not answerable%');
   UPDATE applications SET status = 'superseded' WHERE status = 'skipped' AND needs_reason LIKE 'required question(s) not answerable%';
   `,
+  /* 6: "unconfirmed" repair. Greenhouse forms stopped at an e-mailed security code and Ashby forms stayed on
+        the filled page: none was confirmed. With a company e-mail about the application (ack, reply) it was
+        received -> 'submitted'; otherwise requeue once (application 'superseded', job back to 'scored'). */ `
+  UPDATE applications SET status = 'submitted' WHERE status = 'unconfirmed' AND dry_run = 0
+    AND EXISTS (SELECT 1 FROM emails e WHERE e.application_id = applications.id AND e.classification IS NOT NULL AND e.classification <> 'bounce'
+      AND lower(e.subject) NOT LIKE '%security code%' AND lower(e.subject) NOT LIKE '%verification code%');
+  UPDATE applications SET outcome = NULL, outcome_at = NULL WHERE status = 'unconfirmed' AND outcome = 'auto_ack';
+  UPDATE jobs SET status = 'scored' WHERE id IN (SELECT job_id FROM applications WHERE status = 'unconfirmed' AND job_id IS NOT NULL);
+  UPDATE applications SET status = 'superseded' WHERE status = 'unconfirmed';
+  `,
 ];
