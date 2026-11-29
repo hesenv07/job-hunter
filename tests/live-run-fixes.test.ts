@@ -149,3 +149,31 @@ describe("dedupe holds with the lower threshold", () => {
     expect(companyContactBlocked(db, "Globex", "Product Designer", 14)).toBeNull();
   });
 });
+
+describe("migration 4: parked applications", () => {
+  it("unanswerable-question parks get exactly one retry; captcha/attestation parks become skipped", async () => {
+    const { openDb } = await import("../src/db/index.js");
+    const { MIGRATIONS } = await import("../src/db/schema.js");
+    const { companyContactBlocked } = await import("../src/core/guards.js");
+    const { normRole } = await import("../src/core/normalize.js");
+    const Database = (await import("better-sqlite3")).default;
+    const raw = new Database(":memory:");
+    for (let i = 0; i < 3; i++) raw.exec(MIGRATIONS[i]);
+    raw.pragma("user_version = 3");
+    const t = now();
+    const job = (id: number) => raw.prepare("INSERT INTO jobs(id, key, dedupe_key, source, source_id, title, company, company_norm, role_norm, url, first_seen_at, last_seen_at, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'needs_founder')")
+      .run(id, `k${id}`, `d${id}`, "greenhouse", String(id), "Senior Engineer", `Co${id}`, `co${id}`, normRole("Senior Engineer"), `https://x/${id}`, t, t);
+    const app = (jobId: number, reason: string) => raw.prepare("INSERT INTO applications(job_id, company_norm, role_norm, method, status, needs_reason, created_at, updated_at) VALUES (?,?,?,'ats','needs_founder',?,?,?)").run(jobId, `co${jobId}`, normRole("Senior Engineer"), reason, t, t);
+    job(1); app(1, "required question(s) not answerable from profile facts: Where do you plan on working from?");
+    job(2); app(2, "captcha widget present: cannot be completed automatically");
+    void openDb;
+    raw.exec(MIGRATIONS[3]);
+    const st = (sql: string, id: number) => (raw.prepare(sql).get(id) as { status: string }).status;
+    expect(st("SELECT status FROM jobs WHERE id = ?", 1)).toBe("scored");
+    expect(st("SELECT status FROM applications WHERE job_id = ?", 1)).toBe("superseded");
+    expect(st("SELECT status FROM jobs WHERE id = ?", 2)).toBe("skipped");
+    expect(st("SELECT status FROM applications WHERE job_id = ?", 2)).toBe("skipped");
+    // dedupe lets the retry through (and only a non-superseded application would block it)
+    expect(companyContactBlocked(raw as never, "Co1", "Senior Engineer", 14)).toBeNull();
+  });
+});

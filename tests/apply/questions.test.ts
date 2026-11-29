@@ -31,7 +31,9 @@ describe("deterministic matcher", () => {
     expect(await answerQuestion(q("Are you authorized to work in the UK?", opts), ctx())).toEqual({ kind: "option", option: "Yes" });
     expect(await answerQuestion(q("Are you authorized to work in Germany?", opts), ctx())).toEqual({ kind: "option", option: "Yes" });
     // unknown region -> never guess
-    expect(await answerQuestion(q("Are you authorized to work in Canada?", { kind: "radio", options: YN }), ctx({ ...FACTS, work_authorization: { EU: "authorized" } }))).toBeNull();
+    // no Canada entry, but the candidate needs sponsorship -> not authorized there (founder: answer, don't park)
+    expect(await answerQuestion(q("Are you authorized to work in Canada?", { kind: "radio", options: YN }), ctx({ ...FACTS, work_authorization: { EU: "authorized" } }))).toEqual({ kind: "option", option: "No" });
+    expect(await answerQuestion(q("Are you authorized to work in Canada?", { kind: "radio", options: YN }), ctx({ ...FACTS, requires_sponsorship: undefined, work_authorization: { EU: "authorized" } }))).toBeNull();
   });
 
   it("answers sponsorship yes/no from facts (and flips with the fact)", async () => {
@@ -229,5 +231,17 @@ describe("more live-run question shapes", () => {
   });
   it("'sponorship' typo is still a sponsorship question", async () => {
     expect(await answerQuestion(yn("Do you, now or in the future, require sponorship to work?"), ctx(F))).toEqual({ kind: "option", option: "Yes" });
+  });
+});
+
+describe("live run #4 parked questions", () => {
+  it("'Where do you plan on working from?' answers from location facts (+ relocation)", async () => {
+    const F = { ...FACTS, location: "Baku, Azerbaijan", willing_to_relocate: true } as ProfileFacts;
+    expect(await answerQuestion(q("Where do you plan on working from?"), ctx(F))).toEqual({ kind: "text", value: "Baku, Azerbaijan (open to relocation)" });
+  });
+  it("'eligible to work in one of the countries' with no country named -> from work_authorization / sponsorship", async () => {
+    const F = { ...FACTS, work_authorization: { other: "needs sponsorship" }, requires_sponsorship: true } as ProfileFacts;
+    const sel = q("Are you currently eligible to work in one of the countries listed in the job description?", { kind: "select", options: ["Yes", "No"] });
+    expect(await answerQuestion(sel, ctx(F))).toEqual({ kind: "option", option: "No" });
   });
 });

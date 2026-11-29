@@ -221,7 +221,12 @@ export const MIGRATIONS: string[] = [
   );
   CREATE INDEX contacts_company ON contacts(company_norm);
   `,
-  /* 4: founder "no hand-offs": parked applications become skipped (reason kept), never a to-do queue */ `
+  /* 4: founder "no hand-offs". Parked only for unanswerable questions -> one retry with the answer-everything
+        flow (application 'superseded', job back to 'scored'). Everything else parked (captcha, attestation,
+        legal, form not found, ...) -> 'skipped' with the reason kept. Never a to-do queue. */ `
+  UPDATE jobs SET status = 'scored' WHERE status = 'needs_founder' AND id IN (
+    SELECT job_id FROM applications WHERE status = 'needs_founder' AND job_id IS NOT NULL AND needs_reason LIKE 'required question(s) not answerable%');
+  UPDATE applications SET status = 'superseded' WHERE status = 'needs_founder' AND needs_reason LIKE 'required question(s) not answerable%';
   UPDATE applications SET status = 'skipped' WHERE status = 'needs_founder';
   UPDATE jobs SET status = 'skipped' WHERE status = 'needs_founder';
   `,

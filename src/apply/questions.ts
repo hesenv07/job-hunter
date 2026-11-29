@@ -433,11 +433,15 @@ const RULES: Rule[] = [
       }
       // "the country where this role is located" -> the job's country
       if (!region && ROLE_COUNTRY_PHRASE.test(n) && x.job?.location) region = detectRegion(norm(x.job.location));
+      // "eligible to work in one of the countries ..." with no country named: the job's country, if known
+      if (!region && authPhrased && x.job?.location) region = detectRegion(norm(x.job.location));
       const rec = region ? lookupAuth(f, region) : null;
       const authorized = rec ? parseAuthorized(rec.value) : null;
       if (authPhrased) {
         if (authorized !== null) return { key: `work_authorization.${rec!.key}`, bool: authorized };
         if (!region && WITHOUT_SPONSOR.test(n) && f.requires_sponsorship !== undefined) return { key: "requires_sponsorship", bool: !f.requires_sponsorship };
+        // No country to look up: a candidate who needs sponsorship is not currently eligible there.
+        if (!rec && f.requires_sponsorship === true) return { key: "requires_sponsorship", bool: false };
         return null;
       }
       // sponsorship phrased
@@ -566,6 +570,17 @@ const RULES: Rule[] = [
       if (/\b(school|university|college|institution)\b/.test(n)) return str("education", e.school);
       if (!e.degree) return null;
       return { key: "education", text: e.degree, list: degreeVariants(e.degree) };
+    },
+  },
+  {
+    // "Where do you plan on working from?" -> where the candidate lives (+ open to relocation)
+    name: "work_from",
+    test: (n) => /where (do|will|would) you (plan|intend|expect|like|want)( on| to)? (work|working|be based|be located)|planned (work )?location|where (will|would) you (be )?(work|working) from|location you (plan|intend) to work from/.test(n),
+    resolve: (f, _n, q) => {
+      const loc = f.location ?? ([f.current_city, f.current_country].filter(Boolean).join(", ") || undefined);
+      if (!loc) return null;
+      if ((q.kind === "text" || q.kind === "textarea") && f.willing_to_relocate) return { key: "location", text: `${loc} (open to relocation)` };
+      return { key: "location", text: loc };
     },
   },
   {

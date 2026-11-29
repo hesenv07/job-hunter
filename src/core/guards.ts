@@ -43,7 +43,8 @@ export function canEmailMore(db: DB, s: Settings, extraPlanned = 0): boolean {
 export function companyContactBlocked(db: DB, company: string, title: string, cooldownDays: number): string | null {
   const c = normCompany(company);
   const r = normRole(title);
-  const same = db.prepare("SELECT id FROM applications WHERE company_norm = ? AND role_norm = ? AND status NOT IN ('failed','skipped','dry_run') LIMIT 1").get(c, r);
+  // 'superseded' = a parked attempt released for exactly one retry with the answer-everything flow.
+  const same = db.prepare("SELECT id FROM applications WHERE company_norm = ? AND role_norm = ? AND status NOT IN ('failed','skipped','dry_run','superseded') LIMIT 1").get(c, r);
   if (same) return "already_applied_same_role";
   const since = new Date(Date.now() - cooldownDays * DAY).toISOString();
   const recentApp = db.prepare("SELECT id FROM applications WHERE company_norm = ? AND status IN ('submitted','unconfirmed','replied','interview','rejected','offer') AND dry_run = 0 AND created_at >= ? LIMIT 1").get(c, since);
