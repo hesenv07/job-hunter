@@ -59,8 +59,8 @@ describe("runOutreach: sending", () => {
     expect(h.sleeps).toHaveLength(2); // none before the first send
     expect(Math.min(...h.sleeps)).toBeGreaterThanOrEqual(180_000);
     expect(h.sent[0].attachments?.[0]).toMatchObject({ filename: "cv.pdf", path: cvPath });
-    expect(h.sent[0].listUnsubscribe).toBe("<mailto:me@gmail.example?subject=unsubscribe>");
-    expect(h.sent[0].text).toContain(OPT_OUT_LINE);
+    expect(h.sent[0].listUnsubscribe).toBeUndefined();
+    expect(h.sent[0].text).not.toContain(OPT_OUT_LINE);
     expect(h.sent[0].from).toBe('"Aysel Məmmədova" <me@gmail.example>');
     expect(kvGet(db, "first_email_sent_at")).toBeTruthy();
     const rows = db.prepare("SELECT status, dry_run, message_id, sent_at FROM outreach ORDER BY id").all() as any[];
@@ -210,7 +210,7 @@ describe("runOutreach: follow-ups", () => {
     const r1 = await runOutreach(db, llm(), settings(), h.ctx);
     expect(r1).toMatchObject({ sent: 1, followUps: 1 });
     expect(h.sent[0]).toMatchObject({ to: "careers@acme.example", subject: "Re: Backend Engineer application", inReplyTo: "<p-acme@gmail.example>" });
-    expect(h.sent[0].text).toContain(OPT_OUT_LINE);
+    expect(h.sent[0].text).not.toContain(OPT_OUT_LINE);
     expect((db.prepare("SELECT kind, parent_id FROM outreach WHERE kind='followup'").get() as any)).toEqual({ kind: "followup", parent_id: id });
     const h2 = harness();
     for (const d of [0, 1, 2]) { // later runs, even far in the future, never produce a second follow-up

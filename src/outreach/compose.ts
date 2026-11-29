@@ -4,6 +4,7 @@ import { compactDescription } from "../match/compact.js";
 import { DATA_RULES, untrusted } from "../llm/untrusted.js";
 import type { CandidateProfile, ProfileFacts } from "../types.js";
 
+/** Founder: no opt-out boilerplate in emails (reads as automated). Kept only so it is stripped if the model writes it. */
 export const OPT_OUT_LINE = "If this isn't relevant, just reply 'no' and I won't contact you again.";
 const MAX_WORDS = 140;
 const MAX_FOLLOWUP_WORDS = 70;
@@ -83,7 +84,7 @@ function cleanBody(raw: string): string {
 
 const cleanSubject = (s: string) => s.replace(/[\r\n]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 90);
 
-/** Opt-out line + signature are ALWAYS appended by code, never by the LLM. */
+/** Signature is ALWAYS appended by code, never by the LLM. No opt-out boilerplate. */
 export function assemble(body: string, facts: ProfileFacts): string {
   // the model sometimes signs off itself: drop trailing sign-off / name lines (code adds the signature)
   const name = (facts.full_name ?? "").trim().toLowerCase();
@@ -93,22 +94,28 @@ export function assemble(body: string, facts: ProfileFacts): string {
     if (last === "" || last === name || /^(best( regards)?|kind regards|regards|thanks|thank you|cheers|sincerely)$/.test(last)) lines.pop();
     else break;
   }
-  return `${lines.join("\n")}\n\n${OPT_OUT_LINE}\n\n${signature(facts)}`;
+  return `${lines.join("\n")}\n\n${signature(facts)}`;
 }
+
+const TECH_CASE: Record<string, string> = {
+  typescript: "TypeScript", javascript: "JavaScript", react: "React", "next.js": "Next.js", nextjs: "Next.js", "node.js": "Node.js", nodejs: "Node.js",
+  nestjs: "NestJS", angular: "Angular", vue: "Vue", python: "Python", java: "Java", postgresql: "PostgreSQL", postgres: "PostgreSQL", redis: "Redis",
+  kafka: "Kafka", docker: "Docker", kubernetes: "Kubernetes", aws: "AWS", graphql: "GraphQL", fastapi: "FastAPI", django: "Django", langchain: "LangChain",
+};
+const techCase = (s: string) => TECH_CASE[s.toLowerCase()] ?? s;
+const andList = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const article = (w: string) => (/^[aeiou]/i.test(w) ? "an" : "a");
 
 function fallbackInitial(input: ComposeInput): { subject: string; body: string } {
   const role = input.job?.title;
-  const who = input.facts.current_title || input.profile.headline || "software professional";
+  const who = input.facts.current_title || input.profile.headline || "software engineer";
   const yrs = input.facts.years_experience ?? input.profile.yearsExperience;
-  const skills = input.profile.primarySkills.slice(0, 4).join(", ");
-  const body = [
-    `Hello ${input.company} team,`,
-    role
-      ? `I'm writing about the ${role} opening. I'm a ${who}${yrs ? ` with ${yrs}+ years of experience` : ""}${skills ? `, working mostly with ${skills}` : ""}.`
-      : `I'm a ${who}${yrs ? ` with ${yrs}+ years of experience` : ""}${skills ? `, working mostly with ${skills}` : ""}, and I'd like to be considered for relevant openings.`,
-    "My CV is attached; I'd be glad to share more detail if there is a fit.",
-  ].join("\n\n");
-  return { subject: role ? `Application: ${role}` : `Introduction: ${input.profile.fullName}`, body };
+  const skills = andList(input.profile.primarySkills.slice(0, 4).map(techCase));
+  const intro = role ? `I saw the ${role} role and wanted to reach out directly.` : "I wanted to reach out directly about engineering roles on your team.";
+  const me = input.facts.pitch?.trim()
+    || `I'm ${article(who)} ${who}${yrs ? ` with ${yrs}+ years of experience` : ""}${skills ? `, mostly working with ${skills}` : ""}.`;
+  const body = [`Hi ${input.company} team,`, `${intro} ${me}`, "I've attached my CV. Happy to talk if it looks like a fit."].join("\n\n");
+  return { subject: role ? `${role} role` : `Engineering roles at ${input.company}`, body };
 }
 
 function candidateBlock(input: ComposeInput): string {
@@ -129,14 +136,14 @@ Rules:
 - Plain text, max ${MAX_WORDS - 20} words, no greeting longer than "Hello <Company> team,", no subject inside the body.
 - Use ONLY facts from the candidate JSON. Never invent employers, numbers, skills or achievements. Mention only skills that appear in the candidate JSON.
 - Personalise lightly to the company and role (one concrete, truthful link between role needs and candidate skills).
-- No links, no email addresses, no phone numbers, no signature, no "Best regards", no opt-out line (added automatically).
+- No links, no email addresses, no phone numbers, no signature, no "Best regards", no opt-out or "reply no" line.
 - Mention that the CV is attached.
 ${STYLE_RULES}
 ${DATA_RULES}
 Return JSON {subject, body}.`;
 
 const SYSTEM_FOLLOWUP = `You write a very short, polite follow-up (one week later) to an earlier cold email that got no reply.
-Rules: plain text, max ${MAX_FOLLOWUP_WORDS - 15} words, reference the earlier email, restate interest once, no pressure, no new claims, no links, no emails, no signature, no opt-out line (added automatically).
+Rules: plain text, max ${MAX_FOLLOWUP_WORDS - 15} words, reference the earlier email, restate interest once, no pressure, no new claims, no links, no emails, no signature, no opt-out or "reply no" line.
 ${STYLE_RULES}
 ${DATA_RULES}
 Return JSON {subject, body}.`;
@@ -182,7 +189,7 @@ export async function composeOutreach(llm: LlmClient, input: ComposeInput): Prom
 
 const SYSTEM_APP_FOLLOWUP = `You write a very short, polite note from a candidate to a company's recruiter or hiring mailbox.
 The candidate already applied for the role through the company's careers site and has not heard back.
-Rules: plain text, max ${MAX_FOLLOWUP_WORDS - 15} words, say they applied through the careers site, restate interest once, mention the CV is attached, no pressure, no new claims, no links, no emails, no signature, no opt-out line (added automatically).
+Rules: plain text, max ${MAX_FOLLOWUP_WORDS - 15} words, say they applied through the careers site, restate interest once, mention the CV is attached, no pressure, no new claims, no links, no emails, no signature, no opt-out or "reply no" line.
 ${STYLE_RULES}
 ${DATA_RULES}
 Return JSON {subject, body}.`;

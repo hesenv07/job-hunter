@@ -32,6 +32,7 @@ portfolio: https://jane-doe.example.com/work # work samples (falls back to websi
 # ---- Current role & experience ---------------------------------------------------
 current_company: Example Corp    # leave out if currently not employed
 current_title: Senior Software Engineer
+pitch: "I lead a 12-person team building a payments platform used by 50,000+ customers."   # optional: 1-2 TRUE sentences for template emails
 years_experience: 8              # total professional years (number)
 # Years per skill ("How many years of experience do you have with React?"). Aliases are
 # understood (react.js = react, node = node.js, ts = typescript). A skill not listed here

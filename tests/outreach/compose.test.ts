@@ -7,19 +7,18 @@ const input = { profile, facts, company: "Acme", job: { title: "Backend Engineer
 const words = (s: string) => s.trim().split(/\s+/).length;
 
 describe("composeOutreach", () => {
-  it("appends opt-out and signature in code; subject/body come from the LLM", async () => {
+  it("appends only the signature in code (no opt-out boilerplate); subject/body come from the LLM", async () => {
     const llm = new FakeLlm(() => goodLetter);
     const l = await composeOutreach(llm, input);
     expect(l.usedFallback).toBe(false);
     expect(l.body.endsWith(`Best regards,\nAysel Məmmədova\nhttps://linkedin.com/in/aysel\nhttps://github.com/aysel`)).toBe(true);
-    expect(l.body).toContain(OPT_OUT_LINE);
-    expect(l.body.split(OPT_OUT_LINE)).toHaveLength(2);
+    expect(l.body).not.toContain(OPT_OUT_LINE);
     expect(llm.calls[0].prompt).toMatch(/<DATA_[a-f0-9]+ kind="job_description">/);
   });
   it("strips an LLM-written opt-out/sign-off so there is exactly one of each", async () => {
     const llm = new FakeLlm(() => ({ subject: "Hi", body: `${goodLetter.body}\n\n${OPT_OUT_LINE}\n\nBest regards,\nSomeone Else` }));
     const l = await composeOutreach(llm, input);
-    expect(l.body.split(OPT_OUT_LINE)).toHaveLength(2);
+    expect(l.body.split(OPT_OUT_LINE)).toHaveLength(1);
     expect(l.body).not.toContain("Someone Else");
   });
   it("regenerates once on a bad letter, then uses the template fallback", async () => {
@@ -32,7 +31,7 @@ describe("composeOutreach", () => {
     const f = await composeOutreach(bad, input);
     expect(bad.calls).toHaveLength(2);
     expect(f.usedFallback).toBe(true);
-    expect(f.body).toContain(OPT_OUT_LINE);
+    expect(f.body).not.toContain(OPT_OUT_LINE);
     expect(f.body).not.toContain("evil");
   });
   it("rejects claims of skills the candidate does not have, and over-long text", () => {
@@ -58,10 +57,10 @@ describe("composeOutreach", () => {
 });
 
 describe("composeFollowUp", () => {
-  it("is Re: subject, <=70 words, opt-out appended; long LLM output falls back", async () => {
+  it("is Re: subject, <=70 words, no opt-out; long LLM output falls back", async () => {
     const ok = await composeFollowUp(new FakeLlm(() => ({ subject: "ignored", body: "Just checking in on my earlier note about the Backend Engineer role. Still very interested." })), { ...input, original: { subject: "Backend Engineer application", body: "x" } });
     expect(ok.subject).toBe("Re: Backend Engineer application");
-    expect(ok.body).toContain(OPT_OUT_LINE);
+    expect(ok.body).not.toContain(OPT_OUT_LINE);
     expect(ok.usedFallback).toBe(false);
     const long = await composeFollowUp(new FakeLlm(() => ({ subject: "s", body: "word ".repeat(100) })), { ...input, original: { subject: "Re: Backend Engineer application", body: "x" } });
     expect(long.usedFallback).toBe(true);

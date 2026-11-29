@@ -79,7 +79,6 @@ export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ct
   const send: Sender = ctx.sender ?? ((m) => sendMail(m));
   const fromName = ctx.facts.full_name.replace(/["<>\r\n]/g, "");
   const from = `"${fromName}" <${settings.gmailAddress || ctx.facts.email}>`;
-  const listUnsub = `<mailto:${settings.gmailAddress || ctx.facts.email}?subject=unsubscribe>`;
   // Founder rule: the CV goes out byte-identical with its ORIGINAL filename (never renamed or regenerated).
   const attachments = [{ filename: basename(ctx.cvPath), path: ctx.cvPath, contentType: ctx.cvPath.toLowerCase().endsWith(".pdf") ? "application/pdf" : undefined }];
 
@@ -118,7 +117,7 @@ export async function runOutreach(db: DB, llm: LlmClient, settings: Settings, ct
     try {
       assertNotHalted(); // immediately before the send
       const messageId = await send({
-        from, to: row.to, subject: row.subject, text: row.body, attachments, listUnsubscribe: listUnsub,
+        from, to: row.to, subject: row.subject, text: row.body, attachments,
         inReplyTo: row.inReplyTo ?? undefined, references: row.references,
       });
       const sentAt = now();
